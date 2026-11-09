@@ -2,7 +2,8 @@
 
 use crate::support::{Fixture, node};
 
-/// A cookbook tree whose Search node has every optional field, supporting docs and a child.
+/// A cookbook tree whose Search node has every optional field, supporting docs, a decision
+/// record, a decision brief with media, and a child.
 fn cookbook(name: &str) -> Fixture {
     let root = node("fd-0a0001", "Cookbook");
     let recipes = node("fd-0a0002", "Recipes");
@@ -25,6 +26,8 @@ fn cookbook(name: &str) -> Fixture {
                 "recipes/search/decisions/2026-10-28-engine.md",
                 "---\nid: dc-0000001\n---\n",
             ),
+            ("recipes/search/briefs/layout/brief.md", "# Layout\n"),
+            ("recipes/search/briefs/layout/grid.png", "png"),
             ("recipes/search/filters/filters.md", &filters),
             ("recipes/search/filters/notes.md", "# Notes\n"),
             ("recipes/old-search/old-search.md", old),

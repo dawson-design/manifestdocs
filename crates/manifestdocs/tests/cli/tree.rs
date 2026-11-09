@@ -3,12 +3,14 @@
 use crate::support::{Fixture, node};
 
 /// A cookbook tree with nested nodes, a pass-through folder, a broken node, a superseded node,
-/// a supporting doc, a decision record and a nested tree.
+/// a supporting doc, a decision record, a decision brief, a node file in a briefs folder and a
+/// nested tree.
 fn cookbook(name: &str, with_root: bool) -> Fixture {
     let root = node("fd-000001", "Cookbook");
     let recipes = node("fd-000002", "Recipes");
     let knives = node("fd-000006", "Knives");
     let vendor = node("fd-000007", "Vendor");
+    let briefs = node("fd-000008", "Briefs");
     let search = "---\nid: fd-000003\ntitle: \"Search\"\nstatus: approved\nsummary: \"Finds recipes.\"\n---\n";
     let import =
         "---\nid: fd-000004\ntitle: Import\nstatus: draft\nsummary: \"Imports recipes.\"\n---\n";
@@ -22,6 +24,8 @@ fn cookbook(name: &str, with_root: bool) -> Fixture {
             "recipes/search/decisions/2026-10-28-engine.md",
             "---\nid: dc-0000001\n---\n",
         ),
+        ("recipes/search/briefs/layout/brief.md", "# Layout\n"),
+        ("recipes/search/briefs/briefs.md", briefs.as_str()),
         ("recipes/import/import.md", import),
         ("recipes-archive/recipes-archive.md", archive),
         ("guides/kitchen/knives/knives.md", knives.as_str()),

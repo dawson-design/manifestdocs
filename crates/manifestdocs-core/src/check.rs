@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::config::{self, TreeConfig};
 use crate::finding::{Field, Finding, Problem, Severity};
 use crate::frontmatter::{self, Split};
-use crate::layout::{Layout, NodeFile, layout};
+use crate::layout::{Layout, NodeFile, briefs_folder, layout};
 use crate::link::{LinkTarget, Targets, resolve};
 use crate::markdown::{Link, outline};
 use crate::node::{NodeLocation, ParsedNode, declared_id, read_node_file};
@@ -245,12 +245,15 @@ fn oversized_nodes(config: &TreeConfig, snapshot: &Snapshot, nodes: &[ParsedNode
 }
 
 // A node ID outside a node file usually means a folder was renamed without its node file.
+// Files in a briefs folder are skipped, as decision records are: the folder's name, not its
+// files, is why they aren't nodes.
 fn stray_node_ids(snapshot: &Snapshot, layout: &Layout) -> Vec<Finding> {
     let node_files: BTreeSet<&TreePath> = layout.node_files.iter().map(|f| &f.path).collect();
     let others = layout
         .checked
         .iter()
-        .filter(|file| !node_files.contains(file));
+        .filter(|file| !node_files.contains(file))
+        .filter(|file| briefs_folder(file).is_none());
     others
         .filter_map(|file| {
             let Split::Present(frontmatter) = frontmatter::split(markdown(snapshot, file)?) else {

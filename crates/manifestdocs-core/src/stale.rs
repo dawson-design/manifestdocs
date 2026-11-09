@@ -7,7 +7,7 @@ use crate::check::Snapshot;
 use crate::config;
 use crate::frontmatter::{Split, Value, split, values};
 use crate::id::NodeId;
-use crate::layout::records_folder;
+use crate::layout::reserved_folder;
 use crate::paths::{RepoPath, TreePath};
 use crate::refs::IssueRef;
 use crate::tree::{Entry, Tree};
@@ -196,16 +196,16 @@ pub fn watched(entry: &Entry, head: Version, baseline: Option<Version>) -> Watch
 }
 
 /// The folders in `version` that the node above them doesn't own: nodes' folders, nested
-/// trees and decision records folders. A node is a node file whose `id` parses, as `tree`
+/// trees, decision records folders and briefs folders. A node is a node file whose `id` parses, as `tree`
 /// reads it.
 fn not_owned(version: Version) -> BTreeSet<TreePath> {
     let Version { tree, snapshot } = version;
     let nodes = tree.entries.values().map(|entry| entry.location.folder());
     let in_tree = snapshot.paths.iter();
     let in_tree = in_tree.filter_map(|path| path.in_tree(&snapshot.tree_root));
-    let records = in_tree.filter_map(|file| records_folder(&file));
+    let reserved = in_tree.filter_map(|file| reserved_folder(&file).map(|(_, folder)| folder));
     let nested = tree.nested_trees.iter().cloned();
-    nodes.chain(nested).chain(records).collect()
+    nodes.chain(nested).chain(reserved).collect()
 }
 
 /// Whether `spec_ref` can be a commit ID: 4 to 64 hex digits, so a branch name or an
