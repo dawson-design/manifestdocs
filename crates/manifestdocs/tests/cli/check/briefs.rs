@@ -1,0 +1,243 @@
+//! `check` on decision briefs: each brief's frontmatter, questions, options and facts.
+
+use crate::support::{Fixture, Run, node};
+
+const FILE: &str = "search/briefs/search-layout/brief.md";
+
+/// Valid frontmatter for a brief on the Search node, with its fields on lines 2 to 9.
+const HEAD: &str = "---\nid: br-4c9e21a\nnode: fd-000002\ntitle: \"Search results layout\"\ntopic: search-layout\nstatus: open\nround: 1\nsupersedes: null\ndate: 2026-11-09\n---\n";
+
+/// A valid question, whose heading is the body's third line.
+const QUESTION: &str = "\nIntro.\n\n## D1. How should results be laid out?\n\n- Blocks: The results component\n- Pick: one\n- Other: yes\n- Reversible: yes\n\n**Drivers.**\n- Photos readable at a glance\n\n**Recommendation.** (b), because the prototype held up.\n\n### a. Dense list\n- Evidence: mockup\n\n![List](list.svg)\n\n### b. Card grid (recommended)\n- Evidence: prototype\n\n[Prototype](grid-proto.html)\n";
+
+/// Checks a tree with a root node, a Search node, the brief's media, and `brief` at `FILE`.
+fn check_brief(name: &str, brief: &str) -> Run {
+    let root = node("fd-000001", "Demo");
+    let search = node("fd-000002", "Search");
+    let files = [
+        ("manifestdocs.yaml", "name: demo\n"),
+        ("demo.md", root.as_str()),
+        ("search/search.md", search.as_str()),
+        ("search/briefs/search-layout/list.svg", "<svg/>"),
+        ("search/briefs/search-layout/grid-proto.html", "<p>grid</p>"),
+        (FILE, brief),
+    ];
+    Fixture::new(name, &files).check("")
+}
+
+/// A brief with valid frontmatter and `body`.
+fn with_body(body: &str) -> String {
+    format!("{HEAD}{body}")
+}
+
+#[test]
+fn passes_a_valid_brief() {
+    let run = check_brief("briefs-valid", &with_body(QUESTION));
+
+    assert_eq!(run.stdout, "2 nodes: no problems\n");
+    assert_eq!(run.code, 0);
+}
+
+#[test]
+fn passes_a_brief_that_leaves_out_its_optional_fields_and_facts() {
+    let head = "---\nid: br-4c9e21a\nnode: fd-000002\ntitle: \"Search results layout\"\ntopic: search-layout\nstatus: decided\ndate: 2026-11-09\n---\n";
+    let body = "## D1. Which engine?\n\n**Recommendation.** (a).\n\n### a. One\n\n### b. Two\n";
+
+    let run = check_brief("briefs-minimal", &format!("{head}{body}"));
+
+    assert_eq!(run.stdout, "2 nodes: no problems\n");
+    assert_eq!(run.code, 0);
+}
+
+#[test]
+fn reports_each_brief_frontmatter_problem_at_its_line() {
+    let cases = [
+        (
+            "briefs-unquoted-title",
+            HEAD.replace("\"Search results layout\"", "Search results layout"),
+            "4: error: `title` must be double-quoted",
+        ),
+        (
+            "briefs-missing-topic",
+            HEAD.replace("topic: search-layout\n", ""),
+            "1: error: missing `topic`",
+        ),
+        (
+            "briefs-malformed-id",
+            HEAD.replace("br-4c9e21a", "br-12"),
+            "2: error: malformed brief ID `br-12`: expected `br-` and 7 lowercase hex characters",
+        ),
+        (
+            "briefs-decision-id",
+            HEAD.replace("br-4c9e21a", "dc-4c9e21a"),
+            "2: error: malformed brief ID `dc-4c9e21a`: expected `br-` and 7 lowercase hex characters",
+        ),
+        (
+            "briefs-malformed-node",
+            HEAD.replace("node: fd-000002", "node: fd-12"),
+            "3: error: malformed node ID `fd-12`: expected `fd-` and 6 lowercase hex characters",
+        ),
+        (
+            "briefs-topic-case",
+            HEAD.replace("topic: search-layout", "topic: Search Layout"),
+            "5: error: `topic` must be kebab-case text",
+        ),
+        (
+            "briefs-unknown-status",
+            HEAD.replace("status: open", "status: accepted"),
+            "6: error: status `accepted` isn't a brief status: expected `open`, `decided`, `withdrawn` or `superseded`",
+        ),
+        (
+            "briefs-round-zero",
+            HEAD.replace("round: 1", "round: 0"),
+            "7: error: `round` must be a whole number from 1",
+        ),
+        (
+            "briefs-round-list",
+            HEAD.replace("round: 1", "round: [1]"),
+            "7: error: `round` must be a whole number from 1",
+        ),
+        (
+            "briefs-malformed-supersedes",
+            HEAD.replace("supersedes: null", "supersedes: 4c9e21a"),
+            "8: error: malformed brief ID `4c9e21a`: expected `br-` and 7 lowercase hex characters",
+        ),
+        (
+            "briefs-date-format",
+            HEAD.replace("date: 2026-11-09", "date: 09/11/2026"),
+            "9: error: `date` must be a date, YYYY-MM-DD",
+        ),
+        (
+            "briefs-unclosed",
+            "---\nid: br-4c9e21a\nnode: fd-000002\n\n".to_owned(),
+            "1: error: frontmatter isn't valid YAML: no closing `---` line",
+        ),
+    ];
+    for (name, head, problem) in cases {
+        let run = check_brief(name, &format!("{head}{QUESTION}"));
+
+        assert_eq!(
+            run.stdout,
+            format!("{FILE}:{problem}\n\n2 nodes: 1 error\n"),
+            "{name}"
+        );
+        assert_eq!(run.code, 1, "{name}");
+    }
+}
+
+#[test]
+fn reports_each_question_problem_at_its_line() {
+    let options = "### a. One\n\n### b. Two\n";
+    let recommend = "**Recommendation.** (a).\n\n";
+    let cases = [
+        (
+            "briefs-no-questions",
+            "\nIntro only.\n".to_owned(),
+            "11: error: brief has no questions: each is a level-2 heading `## D1. <question>`",
+        ),
+        (
+            "briefs-malformed-question",
+            format!("## Q1. Which engine?\n\n{recommend}{options}"),
+            "11: error: a question's heading must be `## D<n>. <question>`, with n from 1",
+        ),
+        (
+            "briefs-malformed-option",
+            format!("## D1. Which engine?\n\n{recommend}{options}### C. Three\n"),
+            "18: error: an option's heading must be `### <letter>. <label>`, with an optional `(recommended)` at the end",
+        ),
+        (
+            "briefs-duplicate-question",
+            format!("{}## D1. Again?\n\n{recommend}{options}", &QUESTION[1..]),
+            "34: error: question `D1` is already in this brief",
+        ),
+        (
+            "briefs-duplicate-option",
+            format!("## D1. Which engine?\n\n{recommend}{options}### a. Three\n"),
+            "18: error: option `(a)` is already in this question",
+        ),
+        (
+            "briefs-one-option",
+            format!("## D1. Which engine?\n\n{recommend}### a. One\n"),
+            "11: error: a question needs at least two options",
+        ),
+        (
+            "briefs-recommended-twice",
+            format!(
+                "## D1. Which engine?\n\n{recommend}### a. One (recommended)\n\n### b. Two (recommended)\n"
+            ),
+            "17: error: another option in this question is already recommended",
+        ),
+        (
+            "briefs-pick-value",
+            format!("## D1. Which engine?\n\n- Pick: some\n\n{recommend}{options}"),
+            "13: error: `Pick: some` isn't allowed: expected `one` or `any`",
+        ),
+        (
+            "briefs-reversible-value",
+            format!("## D1. Which engine?\n\n- Reversible: maybe\n\n{recommend}{options}"),
+            "13: error: `Reversible: maybe` isn't allowed: expected `yes` or `no`",
+        ),
+        (
+            "briefs-evidence-value",
+            format!(
+                "## D1. Which engine?\n\n{recommend}### a. One\n- Evidence: render\n\n### b. Two\n"
+            ),
+            "16: error: `Evidence: render` isn't allowed: expected `sketch`, `mockup`, `prototype`, `spike` or `measurement`",
+        ),
+    ];
+    for (name, body, problem) in cases {
+        let run = check_brief(name, &with_body(&body));
+
+        assert_eq!(
+            run.stdout,
+            format!("{FILE}:{problem}\n\n2 nodes: 1 error\n"),
+            "{name}"
+        );
+        assert_eq!(run.code, 1, "{name}");
+    }
+}
+
+#[test]
+fn warns_about_unknown_fields_and_facts_and_a_missing_recommendation() {
+    let head = HEAD.replace("date: 2026-11-09\n", "date: 2026-11-09\nowner: sam\n");
+    let body = "## D1. Which engine?\n\n- Owner: sam\n\n### a. One\n- Cost: low\n\n### b. Two\n";
+
+    let run = check_brief("briefs-warnings", &format!("{head}{body}"));
+
+    assert_eq!(
+        run.stdout,
+        format!(
+            "{FILE}:10: warning: unknown field `owner`\n\
+             {FILE}:12: warning: question `D1` has no **Recommendation.**\n\
+             {FILE}:14: warning: unknown fact `Owner`\n\
+             {FILE}:17: warning: unknown fact `Cost`\n\
+             \n2 nodes: 4 warnings\n"
+        )
+    );
+    assert_eq!(run.code, 0);
+}
+
+#[test]
+fn reports_body_problems_when_the_frontmatter_has_errors_too() {
+    let head = HEAD.replace("status: open", "status: final");
+    let body = "## D1. Which engine?\n\n**Recommendation.** (a).\n\n### a. One\n";
+
+    let run = check_brief("briefs-both", &format!("{head}{body}"));
+
+    assert_eq!(
+        run.stdout,
+        format!(
+            "{FILE}:6: error: status `final` isn't a brief status: expected `open`, `decided`, `withdrawn` or `superseded`\n\
+             {FILE}:11: error: a question needs at least two options\n\
+             \n2 nodes: 2 errors\n"
+        )
+    );
+}
+
+#[test]
+fn ignores_a_brief_file_without_frontmatter() {
+    let run = check_brief("briefs-no-frontmatter", "# Notes\n\nNot a brief yet.\n");
+
+    assert_eq!(run.stdout, "2 nodes: no problems\n");
+    assert_eq!(run.code, 0);
+}

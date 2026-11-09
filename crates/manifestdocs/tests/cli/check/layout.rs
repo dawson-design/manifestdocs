@@ -262,10 +262,22 @@ fn lets_the_outer_reserved_folder_decide() {
     let run = fixture.check("");
 
     let record = "decisions/briefs/2026-11-09-scope.md";
-    assert!(!run.stdout.contains("briefs/decisions/brief.md"));
+    let brief = "briefs/decisions/brief.md";
     assert!(
         run.stdout
             .contains(&format!("{record}:2: error: malformed decision ID `nope`"))
     );
-    assert!(run.stdout.ends_with("1 node: 6 errors\n"));
+    assert!(
+        run.stdout
+            .contains(&format!("{brief}:2: error: malformed brief ID `nope`"))
+    );
+    assert!(
+        !run.stdout
+            .contains(&format!("{brief}:2: error: malformed decision ID"))
+    );
+    assert!(
+        !run.stdout
+            .contains(&format!("{record}:2: error: malformed brief ID"))
+    );
+    assert!(run.stdout.ends_with("1 node: 13 errors\n"));
 }

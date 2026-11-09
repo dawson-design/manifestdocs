@@ -94,7 +94,7 @@ fn attribute_value(rest: &str) -> Option<String> {
 
 // GitHub renders tables, footnotes, strikethrough and task lists, which change what counts
 // as a link or a heading.
-fn options() -> Options {
+pub(crate) fn options() -> Options {
     Options::ENABLE_TABLES
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_STRIKETHROUGH
@@ -109,12 +109,12 @@ fn link(link_type: LinkType, dest_url: &str, line: u32) -> Link {
     Link { target, line }
 }
 
-fn line_starts(text: &str) -> Vec<usize> {
+pub(crate) fn line_starts(text: &str) -> Vec<usize> {
     let after_newlines = text.match_indices('\n').map(|(index, _)| index + 1);
     std::iter::once(0).chain(after_newlines).collect()
 }
 
-fn line_index(line_starts: &[usize], offset: usize) -> u32 {
+pub(crate) fn line_index(line_starts: &[usize], offset: usize) -> u32 {
     let index = line_starts.partition_point(|start| *start <= offset) - 1;
     u32::try_from(index).unwrap_or(u32::MAX)
 }

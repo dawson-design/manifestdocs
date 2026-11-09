@@ -256,6 +256,7 @@ struct ParsedBrief {
 //   DecidedQuestionUnrecorded(QuestionId),          // warning: a `decided` brief's question has no record
 //   UnknownFact(String),                            // warning, as an unknown frontmatter field is
 //   BriefRenderStale,                               // warning: `index.html` came from another `brief.md` or page app
+// Field gains Round; MissingField, EmptyField, UnquotedField and WrongType cover the brief fields.
 ```
 
 - A brief is a `brief.md` with frontmatter in a folder directly under a node's `briefs/` folder. Every other file under `briefs/` is the brief's media or answers, which `check` scans only for broken links.
