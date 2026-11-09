@@ -213,8 +213,7 @@ impl Reader<'_> {
     }
 
     pub(crate) fn report_field(&mut self, field: Field, problem: Problem) {
-        let key = self.frontmatter.key(field.name());
-        self.report(key.map_or(OPENING_LINE, |key| key.line), problem);
+        self.report_field_named(field.name(), problem);
     }
 
     // The quoting check still runs, since a scan of the text doesn't need the YAML to parse.
@@ -328,6 +327,56 @@ impl Reader<'_> {
         };
         self.report_field(field, problem);
         None
+    }
+
+    /// A required text field, parsed by `parse`. Text that doesn't parse is reported as the
+    /// problem `malformed` builds from the field and the text.
+    pub(crate) fn parsed<T>(
+        &mut self,
+        field: Field,
+        value: Option<&Value>,
+        parse: impl Fn(&str) -> Option<T>,
+        malformed: impl Fn(Field, &str) -> Problem,
+    ) -> Option<T> {
+        let text = self.text(field, value)?;
+        let parsed = parse(text.as_str());
+        if parsed.is_none() {
+            self.report_field(field, malformed(field, text.as_str()));
+        }
+        parsed
+    }
+
+    /// An optional text field, parsed by `parse`. `Err` when the value has the wrong type or
+    /// doesn't parse, which is reported.
+    pub(crate) fn optional_parsed<T>(
+        &mut self,
+        field: Field,
+        value: Option<&Value>,
+        parse: impl Fn(&str) -> Option<T>,
+        malformed: impl Fn(Field, &str) -> Problem,
+    ) -> Result<Option<T>, ()> {
+        let Some(text) = self.optional_text(field, value)? else {
+            return Ok(None);
+        };
+        let Some(parsed) = parse(&text) else {
+            self.report_field(field, malformed(field, &text));
+            return Err(());
+        };
+        Ok(Some(parsed))
+    }
+
+    /// Warns about each field not in `known`, as for nodes, so teams can add their own fields
+    /// and typos still show.
+    pub(crate) fn unknown_fields(&mut self, values: &BTreeMap<String, Value>, known: &[Field]) {
+        let is_known = |name: &str| known.iter().any(|field| field.name() == name);
+        for name in values.keys().filter(|name| !is_known(name)) {
+            self.report_field_named(name, Problem::UnknownField(name.clone()));
+        }
+    }
+
+    fn report_field_named(&mut self, name: &str, problem: Problem) {
+        let key = self.frontmatter.key(name);
+        self.report(key.map_or(OPENING_LINE, |key| key.line), problem);
     }
 
     /// `Err` when the value has the wrong type, which is reported.

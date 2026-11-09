@@ -82,7 +82,7 @@ pub enum RecordSelectError<'a> {
     Ambiguous(Vec<&'a ParsedRecord>),
 }
 
-fn is_lowercase_hex(text: &str) -> bool {
+pub(crate) fn is_lowercase_hex(text: &str) -> bool {
     text.bytes()
         .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -284,16 +284,18 @@ fn fields(
     reader: &mut Reader,
     values: &BTreeMap<String, Value>,
 ) -> (Option<DecisionId>, Option<Record>) {
-    unknown_fields(reader, values);
+    reader.unknown_fields(values, &RECORD_FIELDS);
     let id = parsed(reader, values, Field::Id, DecisionId::parse);
     let node = parsed(reader, values, Field::Node, NodeId::parse);
     let title = reader.quoted_text(Field::Title, values);
-    let status = status(reader, values);
+    let status = parsed(reader, values, Field::Status, RecordStatus::parse);
     let topic = parsed(reader, values, Field::Topic, Topic::parse);
     let decided_by = reader.optional_text(Field::DecidedBy, value(values, Field::DecidedBy));
     let date = parsed(reader, values, Field::Date, Date::parse);
     let (source, applies_to) = lists(reader, values);
-    let supersedes = supersedes(reader, values);
+    let supersedes = value(values, Field::Supersedes);
+    let supersedes =
+        reader.optional_parsed(Field::Supersedes, supersedes, DecisionId::parse, malformed);
     let record = || {
         Some(Record {
             id: id.clone()?,
@@ -326,16 +328,6 @@ const RECORD_FIELDS: [Field; 10] = [
     Field::Supersedes,
 ];
 
-// A warning, as for nodes, so teams can add their own fields and typos still show.
-fn unknown_fields(reader: &mut Reader, values: &BTreeMap<String, Value>) {
-    let known = |name: &str| RECORD_FIELDS.iter().any(|field| field.name() == name);
-    for name in values.keys().filter(|name| !known(name)) {
-        let key = reader.frontmatter.key(name);
-        let line = key.map_or(OPENING_LINE, |key| key.line);
-        reader.report(line, Problem::UnknownField(name.clone()));
-    }
-}
-
 /// `source` and `applies_to`. `applies_to` is free text, so any item in its list is kept.
 fn lists(reader: &mut Reader, values: &BTreeMap<String, Value>) -> (Vec<IssueRef>, Vec<String>) {
     let source = value(values, Field::Source);
@@ -351,59 +343,26 @@ fn lists(reader: &mut Reader, values: &BTreeMap<String, Value>) -> (Vec<IssueRef
     (source, applies_to)
 }
 
-/// A required text field, parsed by `parse`. Text that doesn't parse is reported as the
-/// field's own problem.
+/// A required text field, parsed by `parse`, with a record's problem for text that doesn't.
 fn parsed<T>(
     reader: &mut Reader,
     values: &BTreeMap<String, Value>,
     field: Field,
     parse: fn(&str) -> Option<T>,
 ) -> Option<T> {
-    let text = reader.text(field, value(values, field))?;
-    let parsed = parse(text.as_str());
-    if parsed.is_none() {
-        reader.report_field(field, malformed(field, text.as_str()));
-    }
-    parsed
+    reader.parsed(field, value(values, field), parse, malformed)
 }
 
 fn malformed(field: Field, text: &str) -> Problem {
     match field {
         Field::Id | Field::Supersedes => Problem::MalformedDecisionId(text.to_owned()),
         Field::Node => Problem::MalformedId(text.to_owned()),
+        Field::Status => Problem::UnknownRecordStatus(text.to_owned()),
         _ => Problem::WrongType {
             field,
             expected: field.expected(),
         },
     }
-}
-
-fn status(reader: &mut Reader, values: &BTreeMap<String, Value>) -> Option<RecordStatus> {
-    let text = reader.text(Field::Status, value(values, Field::Status))?;
-    let status = RecordStatus::parse(text.as_str());
-    if status.is_none() {
-        let problem = Problem::UnknownRecordStatus(text.as_str().to_owned());
-        reader.report_field(Field::Status, problem);
-    }
-    status
-}
-
-/// `Err` when the value has the wrong type or isn't a decision ID, which is reported.
-fn supersedes(
-    reader: &mut Reader,
-    values: &BTreeMap<String, Value>,
-) -> Result<Option<DecisionId>, ()> {
-    let value = value(values, Field::Supersedes);
-    let Some(text) = reader.optional_text(Field::Supersedes, value)? else {
-        return Ok(None);
-    };
-    let id = DecisionId::parse(&text);
-    if id.is_none() {
-        let problem = malformed(Field::Supersedes, &text);
-        reader.report_field(Field::Supersedes, problem);
-        return Err(());
-    }
-    Ok(id)
 }
 
 // Counted as `context` counts a body, so authors can compare the two.
