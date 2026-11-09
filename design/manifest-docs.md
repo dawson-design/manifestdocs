@@ -9,9 +9,9 @@ summary: "A CLI that adds shared, living context on top of GitHub, with a featur
 
 **Owner:** Alastair Dawson · **Domain:** manifestdocs.ai
 
-Manifest Docs is a command-line tool that adds shared, living context on top of GitHub and GitHub Enterprise. It turns a folder of Markdown in a docs repo into a feature tree that agents and people can walk, and its files read as ordinary pages on GitHub without the tool. Each node is a folder with the requirements and decisions for one feature. The tool links nodes to work in GitHub Issues and flags issues whose requirements changed after planning. It also assembles focused context for coding agents and records the decisions engineers make during coding sessions, so every person and agent on the project shares them.
+Manifest Docs is a command-line tool that adds shared, living context on top of GitHub and GitHub Enterprise. It turns a folder of Markdown in a docs repo into a feature tree that agents and people can walk, and its files read as ordinary pages on GitHub without the tool. Each node is a folder with the requirements and decisions for one feature. The tool links nodes to work in GitHub Issues and flags issues whose requirements changed after planning. It also assembles focused context for coding agents and records the decisions engineers make during coding sessions, so every person and agent on the project shares them. For decisions made by looking, it renders decision briefs: local pages that lay out the options with their art, mockups, diagrams or prototypes.
 
-It ships as one Rust binary (`manifestdocs`, alias `mfd`) and a thin Claude Code plugin. Git stores the tree and its history. GitHub hosts and reviews it. The binary reads from GitHub and never writes to it, and anything that git, GitHub, `gh` or a Markdown link already does stays out of the tool. There is no server, database or account.
+It ships as one Rust binary (`manifestdocs`, alias `mfd`) and a thin Claude Code plugin. Git stores the tree and its history. GitHub hosts and reviews it. The binary reads from GitHub and never writes to it, and anything that git, GitHub, `gh` or a Markdown link already does stays out of the tool. There is no hosted service, database or account; `mfd serve` shows decision briefs to the local machine only.
 
 The [product brief](product.md) covers the problem, users, concepts, prior art and success measures. [Architecture](architecture.md) covers the language, crates and local folder, the [data model](data-model.md) covers the types and the rules `check` enforces, and [milestones](milestones.md) set the build order.
 
@@ -24,6 +24,7 @@ The [product brief](product.md) covers the problem, users, concepts, prior art a
 5. Work offline inside a sandbox with no credentials.
 6. Run in any agent harness that has a shell.
 7. Keep the docs tree readable on GitHub, as ordinary pages, for people who don't have the tool.
+8. Let people decide from visual evidence, such as art, screen mockups, diagrams and prototypes, on a local page, and keep each decision linked to the brief it came from.
 
 ## Non-goals
 
@@ -32,8 +33,8 @@ The [product brief](product.md) covers the problem, users, concepts, prior art a
 - Writing to GitHub. Agents create issues, comments and pull requests with `gh`, and push docs changes with `git`, so the harness's permission rules see each write.
 - Tracking dates, order, priority or delivery. GitHub Projects covers them.
 - Search and history commands. `rg` and `git log --follow` cover them.
-- Managing images, diagrams, style guides or external references. They're Markdown links.
-- Hosting docs, rendering a website or providing a web editor.
+- Managing images, diagrams, style guides or external references. They're Markdown links, including in [decision briefs](decision-briefs/decision-briefs.md). The tool never renders a diagram.
+- Hosting docs, rendering the tree as a website or providing a web editor. The only pages the tool renders are decision briefs and their index, served to the local machine.
 - Running an MCP server in the first release.
 - Storing data outside git and GitHub.
 - Managing agent working memory for a single task. Dex, beads and Claude Code's built-in tasks already cover that.
@@ -57,6 +58,7 @@ The [product brief](product.md) covers the problem, users, concepts, prior art a
 - [Checks](checks/checks.md)
 - [Links to work](work-links/work-links.md)
 - [Decision records](decision-records/decision-records.md)
+- [Decision briefs](decision-briefs/decision-briefs.md)
 - [Claude Code plugin](plugin/plugin.md)
 - [Sandbox use](sandbox/sandbox.md)
 - [Distribution](distribution/distribution.md)

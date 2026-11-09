@@ -126,7 +126,7 @@ The types can't express these, so `check` does.
 ## Derived
 
 - A node's parent is the nearest ancestor folder that is a node. The root node has no parent.
-- Every supporting doc has exactly one owner: the nearest node above it. `decisions/` folders and nested trees are excluded.
+- Every supporting doc has exactly one owner: the nearest node above it. `decisions/` and `briefs/` folders and nested trees are excluded.
 
 ## Defaults and edge cases
 
@@ -138,7 +138,7 @@ The types can't express these, so `check` does.
 - IDs are indexed from every node file whose `id` parses, even when another field is invalid, so one bad field doesn't cause a `ReplacementNotFound` for each node that names it. Links are checked in every body, even when its frontmatter fails.
 - `title` and `summary` are double-quoted. An unquoted `: ` breaks the YAML, an unquoted ` #` silently cuts the value short, and a bare `true` or `null` isn't text.
 - `check` validates links in supporting docs as well as in node bodies.
-- A folder named `decisions` under a node is its records folder, never a node.
+- A folder named `decisions` under a node is its records folder, and one named `briefs` is its briefs folder. Neither is ever a node, and when they nest, the outer one decides.
 - `NoRootNode` is reported on `manifestdocs.yaml` and names the expected root node file. `NestedTreeSkipped` is reported on the nested tree's folder.
 - Anchors must match a heading's GitHub slug exactly. Supersession cycles aren't detected.
 - A pointer is read only when walking up finds no tree, and the nearest one wins. Its `tree` is required, isn't absolute and doesn't start with `~`, and must lead to a folder with `manifestdocs.yaml`. An unknown key is an error. A `.manifestdocs/` folder without `config.yaml` is skipped.
@@ -166,6 +166,7 @@ struct Record {
     source: Vec<IssueRef>,             // owner/repo#n, for issues and pull requests
     applies_to: Vec<String>,           // free text for readers; never checked
     supersedes: Option<DecisionId>,
+    brief: Option<BriefRef>,           // from 1.0: the brief question it answers, `br-4c9e21a#D1`
     body: String,
 }
 enum RecordStatus { Proposed, Accepted, Superseded, Rejected }
@@ -188,6 +189,80 @@ struct ParsedRecord {
 
 - A record is any Markdown file with frontmatter in a node's `decisions/` folder. A file there with no frontmatter, such as a README, isn't a record and isn't checked. A record's file name, `YYYY-MM-DD-topic.md`, is a convention that `check` doesn't enforce, because frontmatter is the source of truth.
 - Records are read from the same snapshot as nodes, so they come from the working tree or a commit as nodes do.
+
+## Decision briefs (1.0)
+
+```rust
+struct BriefId(String);                // "br-" + exactly 7 lowercase hex
+struct BriefIdPrefix(String);          // CLI input only: "br-" + 4 to 7 hex, with `show`, `brief render` and `briefs`
+enum NodeSelector { Id(NodeIdPrefix), Decision(DecisionIdPrefix), Brief(BriefIdPrefix), Path(TreePath) }
+struct QuestionId(String);             // "D" + a number from 1, unique in its brief
+struct OptionId(char);                 // one lowercase letter, unique in its question
+struct BriefRef { brief: BriefId, question: QuestionId }   // written `br-4c9e21a#D1`
+
+struct Brief {
+    id: BriefId,
+    node: NodeId,                      // must be the node whose `briefs/` folder holds the brief
+    title: NonEmptyString,             // double-quoted
+    topic: Topic,                      // kebab case; the brief's folder name, or a warning
+    status: BriefStatus,
+    round: NonZeroU32,                 // default 1
+    supersedes: Option<BriefId>,
+    date: Date,
+    intro: String,                     // Markdown before the first question
+    questions: Vec<Question>,          // at least one
+}
+enum BriefStatus { Open, Decided, Withdrawn, Superseded }
+struct Question {
+    id: QuestionId,
+    text: NonEmptyString,              // the heading after "D1. "
+    line: u32,
+    blocks: Option<String>,
+    pick: Pick,                        // default One
+    other: bool,                       // default true
+    reversible: Option<bool>,
+    drivers: Vec<String>,
+    context: String,                   // Markdown: reference material, never a choice
+    recommendation: Option<String>,    // Markdown after **Recommendation.**
+    options: Vec<Choice>,              // at least two; at most one recommended
+}
+enum Pick { One, Any }
+struct Choice {
+    id: OptionId,
+    label: NonEmptyString,
+    recommended: bool,                 // the heading ends with "(recommended)"
+    evidence: Option<Evidence>,
+    detail: String,                    // Markdown
+}
+enum Evidence { Sketch, Mockup, Prototype, Spike, Measurement }
+enum Media { Image(RepoPath), Video(RepoPath), Page(RepoPath) }   // derived from local links when the page renders
+struct ParsedBrief {
+    file: TreePath,                    // the brief.md
+    id: Option<BriefId>,               // set whenever `id` parses, so references to it resolve
+    brief: Option<Brief>,
+    findings: Vec<Finding>,
+    keys: Vec<Key>,
+}
+
+// Problem gains, all errors except the last five:
+//   MalformedBriefId(String), DuplicateBriefId { also_in: TreePath }, UnknownBriefStatus(String),
+//   BriefNodeNotFound(NodeId), BriefInWrongFolder { node: NodeId }, SupersededBriefNotFound(BriefId),
+//   NoQuestions, MalformedQuestionHeading, MalformedOptionHeading,
+//   DuplicateQuestionId(QuestionId), DuplicateOptionId(OptionId), TooFewOptions, RecommendedTwice,
+//   UnknownFactValue { key: String, value: String },
+//   MalformedBriefRef(String), BriefRefNotFound(BriefId), BriefQuestionNotFound(BriefRef),
+//   BriefTopicMismatch { folder: String },          // warning
+//   QuestionWithoutRecommendation(QuestionId),      // warning
+//   DecidedQuestionUnrecorded(QuestionId),          // warning: a `decided` brief's question has no record
+//   UnknownFact(String),                            // warning, as an unknown frontmatter field is
+//   BriefRenderStale,                               // warning: `index.html` came from another `brief.md` or page app
+```
+
+- A brief is a `brief.md` with frontmatter in a folder directly under a node's `briefs/` folder. Every other file under `briefs/` is the brief's media or answers, which `check` scans only for broken links.
+- Questions and options are found by their headings, read with `pulldown-cmark`, so a heading inside a code block doesn't count. Text between a question heading and its first option heading belongs to the question. A list at the start of a question, or of an option, whose items are all `Key: value` holds its facts.
+- A brief's links are checked as a supporting doc's are, so a missing image or prototype is a `broken_link`.
+- The page's source hash is FNV-1a 64 of the page app's version followed by `brief.md`'s bytes, written into `index.html`. `BriefRenderStale` compares it, so a page rendered by an older app is stale too. A hash works on a commit read with `--ref` as well as on the working tree, and a brief with no `index.html` gets no warning.
+- Briefs are read from the same snapshot as nodes and records.
 
 ## Where the tree is read from (M2)
 

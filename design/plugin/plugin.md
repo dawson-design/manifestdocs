@@ -11,8 +11,8 @@ The plugin contains no logic. Each skill checks for the binary and calls it thro
 
 | Part | Contents |
 |---|---|
-| Skills | `manifestdocs-context` (run `context` before planning), `manifestdocs-verify` (check a change against its node), `manifestdocs-decide` (spot, draft and confirm decisions, then open their PR from a worktree, or write them to `.manifestdocs/decisions/` in a sandboxed run), `manifestdocs-author` (write a valid node, propose a change, or draft a node from existing code), `manifestdocs-plan-issue` (draft linked issues and create them with `gh`), `manifestdocs-capture` (move a decision from an issue into docs) |
-| Commands | The [workflow](#workflow) commands, plus `/mfd:stale` and `/mfd:capture` |
+| Skills | `manifestdocs-context` (run `context` before planning), `manifestdocs-verify` (check a change against its node), `manifestdocs-decide` (spot, draft and confirm decisions, then open their PR from a worktree, or write them to `.manifestdocs/decisions/` in a sandboxed run), `manifestdocs-author` (write a valid node, propose a change, or draft a node from existing code), `manifestdocs-plan-issue` (draft linked issues and create them with `gh`), `manifestdocs-capture` (move a decision from an issue into docs), `manifestdocs-brief` (write a [decision brief](../decision-briefs/decision-briefs.md), show it, and turn its pasted answers into records or a next round) |
+| Commands | The [workflow](#workflow) commands, plus `/mfd:stale`, `/mfd:capture` and `/mfd:brief` |
 | Hooks | Session start: inject a one-level tree outline. After edits in a docs repo: run `mfd check` |
 
 ## Workflow
@@ -28,6 +28,17 @@ A change goes through five steps, each with one command. The binary does no step
 | Record | `/mfd:record` | Reviews the session for decisions, drafts a record for each for the engineer to confirm, edit or drop, and opens a docs PR for the confirmed ones from a worktree | `manifestdocs-decide` | M2 |
 
 Propose grows the tree from the work, so an existing codebase needs no tree up front. Specs change in place, and the skills publish them as [Publishing changes](#publishing-changes) sets out: under the default, `changes: review`, the pull request is the review. [Node body](../tree-format/node-body/node-body.md) sets the requirement format that propose writes and verify reads. Verify only reports, and it's the check before a change is published.
+
+## Briefs
+
+When the engineer faces a decision that's easier to make by looking, or several decisions at once, the agent offers a brief instead of asking in chat. `/mfd:brief` starts one on purpose. The `manifestdocs-brief` skill:
+
+1. Runs `mfd brief new` on the node the questions belong to, then fills in `brief.md`: the questions, their drivers and context, two to four options each with the best evidence it has, and a recommendation. It makes or gathers media with whatever tools the project uses, such as an image generator, a diagram renderer or a prototype, and links it by relative path. It never invents evidence it doesn't have, and labels each option's `Evidence:` honestly.
+2. Runs `mfd check`, fixes what it reports, and gives the engineer the brief's URL under `mfd serve`, starting the server when it isn't running, or the path of a page from `mfd brief render`.
+3. Waits for the answer block. The engineer can come back to it in a later session; the brief's open questions appear in `context` until they're answered.
+4. Writes the block to `answers.md`, drafts the records and any next round as [decision briefs](../decision-briefs/decision-briefs.md#answers) sets out, and publishes the confirmed records with the brief by the `changes` setting.
+
+The skill writes briefs in a docs worktree, as the decide skill writes records, so the main docs clone never switches branches. A brief appears in `context` and `briefs` from other repos once it's published.
 
 ## Publishing changes
 

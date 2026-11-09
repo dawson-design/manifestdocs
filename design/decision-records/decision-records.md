@@ -25,6 +25,7 @@ date: 2026-10-28
 source: [example-org/cookbook-web#212]
 applies_to: [example-org/cookbook-web:src/search/page.ts]
 supersedes: null
+brief: null               # optional, from 1.0: br-4c9e21a#D1
 ---
 
 **Decision.** Search shows 20 recipes per page.
@@ -34,7 +35,7 @@ supersedes: null
 **Rejected.** Infinite scroll, which broke the back button on recipe pages.
 ```
 
-`decided_by` is optional, for teams whose records don't name people. `source` lists issues and pull requests, never harness session IDs. `applies_to` lists the code a decision affects, as `repo:path` text or links for readers, and the tool doesn't check it.
+`decided_by` is optional, for teams whose records don't name people. `source` lists issues and pull requests, never harness session IDs. `applies_to` lists the code a decision affects, as `repo:path` text or links for readers, and the tool doesn't check it. `brief` names the [decision brief](../decision-briefs/decision-briefs.md) question the record answers, and `check` confirms that the brief and the question exist.
 
 A record captures one choice in a few lines. `check` warns when its body is over 300 estimated tokens, counted as `context` counts them: a choice that needs more is a spec change or an [ADR](#promotion).
 
@@ -55,6 +56,8 @@ Skip personal preferences, which belong in the agent's local memory. Skip detail
 **During a session.** When the engineer makes a call that passes the test, the agent drafts a record and asks the engineer to confirm, edit or drop it. On confirmation, the agent runs `mfd decide`. When a record names a decider, it's the engineer; the agent is never the decider.
 
 When a decision changes what a feature does, the agent also edits the node's requirements in the same docs commit. The spec then states the behaviour, and the record keeps the why and the rejected options. A record that supersedes another names the old choice under **Rejected**, with the reason it was dropped.
+
+**From a brief.** When the engineer pastes back a brief's answers, the agent drafts one record per answered question, each with `brief` set, and the engineer confirms each one as during a session. The brief's **Drivers.** become the record's **Why.**, and its other options become **Rejected.** A record from a brief goes on the brief's node.
 
 A decision that applies to several nodes goes on their nearest common ancestor, which `context` loads for each of them. One that applies to no node goes on the root node.
 
