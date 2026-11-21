@@ -7,6 +7,7 @@ pub mod check;
 pub mod config;
 pub mod context;
 pub mod copied;
+mod cross_file;
 pub mod decide;
 pub mod decisions;
 pub mod finding;
