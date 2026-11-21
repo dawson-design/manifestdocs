@@ -2,7 +2,7 @@
 id: dc-e15a060
 node: fd-622eed
 title: "The tool renders decision briefs and serves them to the local machine"
-status: accepted
+status: superseded
 topic: decision-briefs
 decided_by: "alastair"
 date: 2026-11-09

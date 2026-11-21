@@ -2,7 +2,7 @@
 id: dc-9951771
 node: fd-d64520
 title: "Brief pages are one SvelteKit app built into the binary"
-status: accepted
+status: superseded
 topic: brief-page-app
 decided_by: "alastair"
 date: 2026-11-09

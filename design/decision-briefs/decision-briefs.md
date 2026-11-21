@@ -107,14 +107,7 @@ Media is an ordinary Markdown image or link with a relative path. The page shows
 
 ## The page
 
-`mfd brief render` writes `index.html` beside `brief.md`. The page is one self-contained file: a SvelteKit app built into the binary, with the brief's data added as JSON. Every brief, and the index `mfd serve` shows, is the same app, so they look and behave the same in every repo, and upgrading the tool upgrades them all. The page works from disk or from `mfd serve`, and loads nothing from the network. A prototype linked as evidence keeps its own look, inside a sandboxed frame.
-
-- The intro, then each question with its facts, drivers, context, recommendation and option cards, and a contents list when there are several questions.
-- Each question offers its options as choices, plus Other when it's allowed, Revise and Defer, and a notes box.
-- Answers save in the browser, keyed by the brief's ID, so reloading the page loses nothing.
-- Copy puts the answer block on the clipboard.
-
-The page's data is the JSON that `mfd show <br-id>` prints, with each Markdown field also given as HTML that the binary rendered, and the app parses it when it loads. The tool treats a brief's Markdown as untrusted, because an agent wrote it, so only the binary turns it into HTML. Raw HTML in it shows as text, links are limited to relative paths and `http`, `https` and `mailto`, and a local HTML page runs in a sandboxed frame that can't read the brief's saved answers.
+`mfd brief render` writes `index.html` beside `brief.md`: one self-contained file that works from disk or from `mfd serve` and loads nothing from the network. Every brief is the same app, so briefs look and behave the same in every repo, and upgrading the tool upgrades them all. The page offers each question's options as choices, plus Other when it's allowed, Revise and Defer, saves answers in the browser, and copies the answer block. The [local site](../local-site/local-site.md#brief-page) sets out its layout, states and look.
 
 ## Answers
 
@@ -144,24 +137,18 @@ Notes: The hover prototype sold it.
 
 D2. Should filters stay open after a pick?
 Answer: revise: show me a version with filters in a drawer
+
+General notes:
+Keep the filters' order from the current page.
 ```
+
+`Answered: n of m` counts only questions with no record, and the block leaves out questions a record already decided. The `General notes:` lines come last, and only when the engineer wrote some.
 
 The `manifestdocs-brief` skill turns the block into records. It writes the block verbatim to `answers.md`, then drafts a record for each question answered Pick, Pick with changes or Other, with `brief: br-4c9e21a#D1`, and the engineer confirms, edits or drops each one before `mfd decide` writes it. When any question was answered Revise, the skill writes the next round as a new brief, with `mfd brief new --supersedes`. The new round carries the revised questions and drops the decided ones. When every question has a record, the skill sets `status: decided`. A brief no longer needed is set to `withdrawn` by hand. The records and the brief go out together, published by the tree's `changes` setting.
 
 ## Viewing
 
-`mfd serve` serves the docs clone's working tree to the local machine only, so the engineer can open briefs in any browser, including a harness's browser pane:
-
-- `/` lists every brief in the tree, open ones first, grouped by node, with how many of each brief's questions have records.
-- A brief's folder URL shows its page, rendered from `brief.md` on each request, so the page is never out of date.
-- Other files are served as they are, and Markdown as plain text. The tool doesn't render nodes as pages.
-- Every response says `Cache-Control: no-store`.
-
-Pages stay current while an agent works. Once a second, an open page asks the server whether its data has changed. When an agent edits `brief.md` or its media, or adds or changes a brief that the index lists, the page fetches its data again and updates in place within about a second. The engineer's scroll position, focus, open image, picks and half-typed notes stay as they were. A pick whose option the edit renamed or removed is flagged, not dropped. Under `serve`, each media link carries its file's version in the query string, so an image or clip redrawn under the same name shows the new one. The page reloads in full only when the page app itself changes, such as after the tool is upgraded. A page opened from disk has no server, so it shows the brief as it was rendered.
-
-The server's own routes are under `/__mfd/`: `version`, a token that changes whenever a file in the tree changes, and `data/<br-id>` and `data/index`, which return the same page data a rendered page carries.
-
-The server only reads. It accepts GET and HEAD, binds to `127.0.0.1`, refuses requests whose `Host` isn't the local address, and serves nothing outside the repo or under a folder or file whose name starts with a dot.
+`mfd serve` serves the docs clone's working tree to the local machine only, so the engineer can open briefs in any browser, including a harness's browser pane. `/` lists every brief, a brief's folder URL shows its page rendered from `brief.md` on each request, and an open page updates in place while an agent edits the brief. The [local site](../local-site/local-site.md#serving) sets out the routes, live updates and the server's limits.
 
 ## Requirements
 
@@ -175,36 +162,6 @@ The server only reads. It accepts GET and HEAD, binds to `127.0.0.1`, refuses re
 #### Scenario: Record names a missing question
 - WHEN a record says `brief: br-4c9e21a#D9` and the brief has no D9
 - THEN `check` reports `brief_question_not_found` as an error on the record
-
-### Requirement: Render one page per brief
-`mfd brief render` SHALL write a self-contained `index.html` beside `brief.md` that works from disk with no network.
-
-#### Scenario: Raw HTML in a brief
-- WHEN an option's detail contains `<script>alert(1)</script>`
-- THEN the page shows that text and runs no script
-
-#### Scenario: Unchanged brief
-- WHEN `brief.md` hasn't changed since the last render, and the same version of the tool renders it
-- THEN `render` reports `unchanged` and leaves `index.html` as it is
-
-#### Scenario: Keyboard only
-- WHEN the engineer answers every question and copies the block using only the keyboard
-- THEN each choice, notes box, image and button can be reached and used, with a visible focus ring, in Chromium, WebKit and Firefox
-
-### Requirement: Serve briefs locally
-`mfd serve` SHALL serve only to the local machine, and only files in the docs clone.
-
-#### Scenario: Path outside the repo
-- WHEN a request asks for `/%2e%2e/secret.txt`
-- THEN the server responds 404 and reads nothing outside the repo
-
-#### Scenario: Edited brief
-- WHEN `brief.md` changes while its page is open
-- THEN the page shows the change within about a second, without reloading, and keeps the engineer's scroll position, picks and notes
-
-#### Scenario: Picked option removed
-- WHEN the engineer has picked option (c) and the agent removes (c) from `brief.md`
-- THEN the page flags the pick as no longer offered, and keeps the engineer's notes
 
 ### Requirement: Link answers to records
 Each record drafted from a brief SHALL name the brief and question it answers.

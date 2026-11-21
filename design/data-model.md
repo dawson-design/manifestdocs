@@ -265,6 +265,34 @@ struct ParsedBrief {
 - The page's source hash is FNV-1a 64 of the page app's version followed by `brief.md`'s bytes, written into `index.html`. `BriefRenderStale` compares it, so a page rendered by an older app is stale too. A hash works on a commit read with `--ref` as well as on the working tree, and a brief with no `index.html` gets no warning.
 - Briefs are read from the same snapshot as nodes and records.
 
+### Local site page data (1.0)
+
+The binary builds one page-data object per page of the [local site](local-site/local-site.md). The app parses it with Zod as a union on `view`.
+
+```rust
+enum PageData {
+    Index { tree: String, briefs: BriefsJson },                       // the `briefs --json` object
+    Brief { brief: ShowBriefJson, html: BriefHtml },                  // `show <br-id> --json`, plus each Markdown field as HTML
+    Node { node: ShowNodeJson, html: String, children: Vec<NodeLine>, records: Vec<RecordLine>, briefs: Vec<BriefLine> },
+    Record { record: ShowRecordJson, html: String, brief: Option<BriefQuestionLink> },
+    Doc { path: TreePath, owner: Option<NodeId>, html: String },
+}
+struct QuestionRecord { id: DecisionId, title: String, status: DecisionStatus, file: TreePath }   // each of `questions[].records` in `show br-`
+
+// Kept by the page in the browser's local storage under `mfd:brief:<br-id>`, never by the binary.
+struct SavedAnswer {
+    question: QuestionId,
+    question_text: String,             // as answered; a different current text flags the question as reworded
+    answer: Answer,
+    picked_labels: Vec<String>,        // as answered; a missing or renamed option is flagged, not dropped
+    notes: String,
+}
+enum Answer { Pick(Vec<OptionId>), PickWithChanges(OptionId, String), Other(String), Revise(String), Defer }
+```
+
+- Each `html` field comes from the binary's renderer, never the app, with raw HTML shown as text.
+- A question with a record isn't counted in the answer block's `Answered: n of m` and isn't in the block. The block ends with `General notes:` lines only when the engineer wrote some.
+
 ## Where the tree is read from (M2)
 
 ```rust
