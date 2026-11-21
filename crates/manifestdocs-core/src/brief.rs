@@ -2,18 +2,21 @@
 //! holds the brief's types and reads its frontmatter; `brief_body.rs` reads its questions, and
 //! `check` reports what both find.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::num::NonZeroU32;
 
 use crate::brief_body::read_body;
 use crate::check::{Snapshot, markdown};
 use crate::config::TreeConfig;
+use crate::cross_file::{FrontmatterFile, NodeFolders, NodeMismatch, each_names_another, groups};
 use crate::finding::{Field, Finding, Problem};
 use crate::frontmatter::{self, Frontmatter, Key, Split, Value};
 use crate::id::NodeId;
-use crate::layout::layout;
-use crate::node::{NonEmptyString, OPENING_LINE, Reader, file_line, scanned_text, value};
+use crate::layout::{briefs_folder, layout};
+use crate::node::{
+    NonEmptyString, OPENING_LINE, ParsedNode, Reader, file_line, scanned_text, value,
+};
 use crate::paths::TreePath;
 use crate::record::{Date, Topic, is_lowercase_hex};
 use crate::yaml;
@@ -404,6 +407,82 @@ fn malformed(field: Field, text: &str) -> Problem {
             expected: field.expected(),
         },
     }
+}
+
+impl FrontmatterFile for ParsedBrief {
+    fn file(&self) -> &TreePath {
+        &self.file
+    }
+
+    fn keys(&self) -> &[Key] {
+        &self.keys
+    }
+}
+
+/// The rules across briefs: unique IDs, a `node` that exists and owns the brief's folder, a
+/// `supersedes` that resolves, and a `topic` that names the brief's folder.
+pub fn brief_findings(briefs: &[ParsedBrief], nodes: &[ParsedNode]) -> Vec<Finding> {
+    let mut findings = duplicate_ids(briefs);
+    findings.extend(node_problems(briefs, nodes));
+    findings.extend(missing_predecessors(briefs));
+    findings.extend(topic_mismatches(briefs));
+    findings
+}
+
+fn duplicate_ids(briefs: &[ParsedBrief]) -> Vec<Finding> {
+    let groups = groups(briefs.iter(), |brief| brief.id.as_ref());
+    each_names_another(groups.into_iter(), Field::Id, |also_in| {
+        Problem::DuplicateBriefId { also_in }
+    })
+}
+
+/// Each parsed brief whose frontmatter is valid, with what it parsed to.
+fn valid(briefs: &[ParsedBrief]) -> impl Iterator<Item = (&ParsedBrief, &Brief)> {
+    briefs.iter().filter_map(|p| Some((p, p.brief.as_ref()?)))
+}
+
+// A brief's node must exist, and must be the nearest node above its `briefs/` folder.
+fn node_problems(briefs: &[ParsedBrief], nodes: &[ParsedNode]) -> Vec<Finding> {
+    let nodes = NodeFolders::new(nodes);
+    valid(briefs)
+        .filter_map(|(parsed, brief)| {
+            let node = brief.node.clone();
+            let problem = match nodes.mismatch(&node, &briefs_folder(&parsed.file)?)? {
+                NodeMismatch::NotFound => Problem::BriefNodeNotFound(node),
+                NodeMismatch::WrongFolder => Problem::BriefInWrongFolder { node },
+            };
+            Some(parsed.field_finding(Field::Node, problem))
+        })
+        .collect()
+}
+
+fn missing_predecessors(briefs: &[ParsedBrief]) -> Vec<Finding> {
+    let ids: BTreeSet<&BriefId> = briefs.iter().filter_map(|b| b.id.as_ref()).collect();
+    valid(briefs)
+        .filter_map(|(parsed, brief)| {
+            let older = brief.supersedes.as_ref()?;
+            (!ids.contains(older)).then(|| {
+                let problem = Problem::SupersededBriefNotFound(older.clone());
+                parsed.field_finding(Field::Supersedes, problem)
+            })
+        })
+        .collect()
+}
+
+// A warning: the ID, not the folder, names a brief, so a mismatch only misleads a reader.
+fn topic_mismatches(briefs: &[ParsedBrief]) -> Vec<Finding> {
+    valid(briefs)
+        .filter_map(|(parsed, brief)| {
+            let folder = parsed.file.parent()?;
+            let folder = folder.file_name();
+            (folder != brief.topic.as_str()).then(|| {
+                let problem = Problem::BriefTopicMismatch {
+                    folder: folder.to_owned(),
+                };
+                parsed.field_finding(Field::Topic, problem)
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

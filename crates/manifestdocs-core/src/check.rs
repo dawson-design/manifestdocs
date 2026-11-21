@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::brief::read_briefs;
+use crate::brief::{brief_findings, read_briefs};
 use crate::config::{self, TreeConfig};
 use crate::finding::{Field, Finding, Problem, Severity};
 use crate::frontmatter::{self, Split};
@@ -107,6 +107,7 @@ pub fn check(config: &TreeConfig, snapshot: &Snapshot) -> Report {
             .iter()
             .flat_map(|brief| brief.findings.iter().cloned()),
     );
+    findings.extend(brief_findings(&briefs, &nodes));
     findings.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
     Report {
         nodes: nodes.iter().filter(|node| node.id.is_some()).count(),

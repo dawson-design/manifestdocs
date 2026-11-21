@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::brief::{OptionId, QuestionId};
+use crate::brief::{BriefId, OptionId, QuestionId};
 use crate::id::NodeId;
 use crate::paths::TreePath;
 use crate::record::{DecisionId, RECORD_TOKENS, Topic};
@@ -140,6 +140,19 @@ pub enum Problem {
     QuestionWithoutRecommendation(QuestionId),
     /// A fact whose key the format doesn't list, warned about as an unknown field is.
     UnknownFact(String),
+    DuplicateBriefId {
+        also_in: TreePath,
+    },
+    BriefNodeNotFound(NodeId),
+    /// The brief's `node` isn't the node owning the `briefs/` folder it's in.
+    BriefInWrongFolder {
+        node: NodeId,
+    },
+    SupersededBriefNotFound(BriefId),
+    /// The brief's `topic` isn't the name of its folder, `folder`.
+    BriefTopicMismatch {
+        folder: String,
+    },
 }
 
 impl Problem {
@@ -155,7 +168,8 @@ impl Problem {
             | Self::MalformedFeatureLine { .. }
             | Self::IssueCopiesSpec { .. }
             | Self::QuestionWithoutRecommendation(_)
-            | Self::UnknownFact(_) => Severity::Warning,
+            | Self::UnknownFact(_)
+            | Self::BriefTopicMismatch { .. } => Severity::Warning,
             Self::UnparsableFrontmatter(_)
             | Self::MissingField(_)
             | Self::EmptyField(_)
@@ -190,7 +204,11 @@ impl Problem {
             | Self::DuplicateOptionId(_)
             | Self::TooFewOptions
             | Self::RecommendedTwice
-            | Self::UnknownFactValue { .. } => Severity::Error,
+            | Self::UnknownFactValue { .. }
+            | Self::DuplicateBriefId { .. }
+            | Self::BriefNodeNotFound(_)
+            | Self::BriefInWrongFolder { .. }
+            | Self::SupersededBriefNotFound(_) => Severity::Error,
         }
     }
 
@@ -243,6 +261,11 @@ impl Problem {
             Self::UnknownFactValue { .. } => "unknown_fact_value",
             Self::QuestionWithoutRecommendation(_) => "question_without_recommendation",
             Self::UnknownFact(_) => "unknown_fact",
+            Self::DuplicateBriefId { .. } => "duplicate_brief_id",
+            Self::BriefNodeNotFound(_) => "brief_node_not_found",
+            Self::BriefInWrongFolder { .. } => "brief_in_wrong_folder",
+            Self::SupersededBriefNotFound(_) => "superseded_brief_not_found",
+            Self::BriefTopicMismatch { .. } => "brief_topic_mismatch",
         }
     }
 }
@@ -445,6 +468,24 @@ impl fmt::Display for Problem {
                 write!(f, "question `{id}` has no **Recommendation.**")
             }
             Self::UnknownFact(key) => write!(f, "unknown fact `{key}`"),
+            Self::DuplicateBriefId { also_in } => {
+                write!(f, "brief ID is also used by `{also_in}`")
+            }
+            Self::BriefNodeNotFound(id) => {
+                write!(f, "`node` names `{id}`, which isn't a node in this tree")
+            }
+            Self::BriefInWrongFolder { node } => write!(
+                f,
+                "`node` is `{node}`, but the brief's `briefs/` folder isn't that node's"
+            ),
+            Self::SupersededBriefNotFound(id) => write!(
+                f,
+                "`supersedes` names `{id}`, which isn't a brief in this tree"
+            ),
+            Self::BriefTopicMismatch { folder } => write!(
+                f,
+                "`topic` isn't `{folder}`, the name of the brief's folder"
+            ),
         }
     }
 }
@@ -542,6 +583,13 @@ mod tests {
             },
             Problem::QuestionWithoutRecommendation(question()),
             Problem::UnknownFact(text()),
+            Problem::DuplicateBriefId { also_in: path() },
+            Problem::BriefNodeNotFound(id()),
+            Problem::BriefInWrongFolder { node: id() },
+            Problem::SupersededBriefNotFound(
+                BriefId::parse("br-0000001").expect("a valid brief ID"),
+            ),
+            Problem::BriefTopicMismatch { folder: text() },
         ];
 
         let codes: Vec<&str> = problems.iter().map(Problem::code).collect();
@@ -595,6 +643,11 @@ mod tests {
                 "unknown_fact_value",
                 "question_without_recommendation",
                 "unknown_fact",
+                "duplicate_brief_id",
+                "brief_node_not_found",
+                "brief_in_wrong_folder",
+                "superseded_brief_not_found",
+                "brief_topic_mismatch",
             ]
         );
     }

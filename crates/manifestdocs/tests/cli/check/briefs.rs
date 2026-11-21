@@ -12,17 +12,38 @@ const QUESTION: &str = "\nIntro.\n\n## D1. How should results be laid out?\n\n- 
 
 /// Checks a tree with a root node, a Search node, the brief's media, and `brief` at `FILE`.
 fn check_brief(name: &str, brief: &str) -> Run {
+    check_briefs(name, &[(FILE, brief)])
+}
+
+/// Checks a tree with a root node, a Search node, the media `QUESTION` links to in each brief
+/// folder, and `briefs` at their paths.
+fn check_briefs(name: &str, briefs: &[(&str, &str)]) -> Run {
     let root = node("fd-000001", "Demo");
     let search = node("fd-000002", "Search");
-    let files = [
-        ("manifestdocs.yaml", "name: demo\n"),
-        ("demo.md", root.as_str()),
-        ("search/search.md", search.as_str()),
-        ("search/briefs/search-layout/list.svg", "<svg/>"),
-        ("search/briefs/search-layout/grid-proto.html", "<p>grid</p>"),
-        (FILE, brief),
+    let mut files = vec![
+        ("manifestdocs.yaml".to_owned(), "name: demo\n".to_owned()),
+        ("demo.md".to_owned(), root),
+        ("search/search.md".to_owned(), search),
     ];
+    for (path, text) in briefs {
+        let folder = path.trim_end_matches("brief.md");
+        files.push((format!("{folder}list.svg"), "<svg/>".to_owned()));
+        files.push((format!("{folder}grid-proto.html"), "<p>grid</p>".to_owned()));
+        files.push(((*path).to_owned(), (*text).to_owned()));
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
     Fixture::new(name, &files).check("")
+}
+
+/// A brief with `HEAD`'s fields, changed by `changes`, and a valid question.
+fn brief(changes: &[(&str, &str)]) -> String {
+    let head = changes
+        .iter()
+        .fold(HEAD.to_owned(), |head, (from, to)| head.replace(from, to));
+    format!("{head}{QUESTION}")
 }
 
 /// A brief with valid frontmatter and `body`.
@@ -240,4 +261,97 @@ fn ignores_a_brief_file_without_frontmatter() {
 
     assert_eq!(run.stdout, "2 nodes: no problems\n");
     assert_eq!(run.code, 0);
+}
+
+#[test]
+fn passes_briefs_that_their_nodes_own_and_a_round_that_supersedes_another() {
+    let round_two = brief(&[
+        ("br-4c9e21a", "br-5d0f32b"),
+        ("round: 1", "round: 2"),
+        ("supersedes: null", "supersedes: br-4c9e21a"),
+        ("topic: search-layout", "topic: search-layout-2"),
+    ]);
+    let at_root = brief(&[
+        ("br-4c9e21a", "br-0000001"),
+        ("node: fd-000002", "node: fd-000001"),
+        ("topic: search-layout", "topic: scope"),
+    ]);
+    // A briefs folder in a folder that isn't a node belongs to the nearest node above.
+    let below = brief(&[
+        ("br-4c9e21a", "br-0000002"),
+        ("topic: search-layout", "topic: filters"),
+    ]);
+
+    let run = check_briefs(
+        "briefs-across-valid",
+        &[
+            (FILE, &brief(&[])),
+            ("search/briefs/search-layout-2/brief.md", &round_two),
+            ("briefs/scope/brief.md", &at_root),
+            ("search/ui/briefs/filters/brief.md", &below),
+        ],
+    );
+
+    assert_eq!(run.stdout, "2 nodes: no problems\n");
+    assert_eq!(run.code, 0);
+}
+
+#[test]
+fn reports_a_brief_id_used_twice_on_each_brief() {
+    let other = "search/briefs/filters/brief.md";
+    let copy = brief(&[("topic: search-layout", "topic: filters")]);
+
+    let run = check_briefs(
+        "briefs-duplicate-id",
+        &[(FILE, &brief(&[])), (other, &copy)],
+    );
+
+    assert_eq!(
+        run.stdout,
+        format!(
+            "{other}:2: error: brief ID is also used by `{FILE}`\n\
+             {FILE}:2: error: brief ID is also used by `{other}`\n\
+             \n2 nodes: 2 errors\n"
+        )
+    );
+    assert_eq!(run.code, 1);
+}
+
+#[test]
+fn reports_each_problem_across_briefs_at_its_line() {
+    let cases = [
+        (
+            "briefs-node-not-found",
+            brief(&[("node: fd-000002", "node: fd-000009")]),
+            "3: error: `node` names `fd-000009`, which isn't a node in this tree",
+            "1 error",
+        ),
+        (
+            "briefs-wrong-folder",
+            brief(&[("node: fd-000002", "node: fd-000001")]),
+            "3: error: `node` is `fd-000001`, but the brief's `briefs/` folder isn't that node's",
+            "1 error",
+        ),
+        (
+            "briefs-topic-mismatch",
+            brief(&[("topic: search-layout", "topic: layout")]),
+            "5: warning: `topic` isn't `search-layout`, the name of the brief's folder",
+            "1 warning",
+        ),
+        (
+            "briefs-missing-predecessor",
+            brief(&[("supersedes: null", "supersedes: br-0000009")]),
+            "8: error: `supersedes` names `br-0000009`, which isn't a brief in this tree",
+            "1 error",
+        ),
+    ];
+    for (name, text, problem, summary) in cases {
+        let run = check_brief(name, &text);
+
+        assert_eq!(
+            run.stdout,
+            format!("{FILE}:{problem}\n\n2 nodes: {summary}\n"),
+            "{name}"
+        );
+    }
 }
