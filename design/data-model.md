@@ -263,7 +263,7 @@ struct ParsedBrief {
 ```
 
 - A brief is a `brief.md` with frontmatter in a folder directly under a node's `briefs/` folder. Every other file under `briefs/` is the brief's media or answers, which `check` scans only for broken links, node IDs and Markdown that isn't UTF-8.
-- Questions and options are found by their headings, read with `pulldown-cmark`, so a heading inside a code block doesn't count. Text between a question heading and its first option heading belongs to the question. A list at the start of a question, or of an option, whose items are all `Key: value` holds its facts.
+- Questions and options are found by their headings, read with `pulldown-cmark`, so a heading inside a code block doesn't count. Text between a question heading and its first option heading belongs to the question. A list at the start of a question, or of an option, holds its facts when every item is one `Key: value` line, and either at least one name is known, in any capitals, or every name starts with a capital.
 - A brief's links are checked as a supporting doc's are, so a missing image or prototype is a `broken_link`.
 - The page's source hash is FNV-1a 64 of the page app's version followed by `brief.md`'s bytes, written into `index.html`. `BriefRenderStale` compares it, so a page rendered by an older app is stale too. A hash works on a commit read with `--ref` as well as on the working tree, and a brief with no `index.html` gets no warning.
 - Briefs are read from the same snapshot as nodes and records.

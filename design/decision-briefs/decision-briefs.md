@@ -102,7 +102,7 @@ Fits more results per screen. Photos shrink to thumbnails.
 - Prose and media after the facts are the question's context: reference material, such as a mood board or a current-state diagram, which the page shows apart from the options and offers no pick for.
 - **Recommendation.** names one option and says why. When its paragraph holds no other text, the recommendation is the next block, if that's a list or a paragraph that doesn't open with **Drivers.** or **Recommendation.**
 - Each option is a level-3 heading, `### <letter>. <label>`, with an optional `(recommended)` at the end. Its letter is unique in the question. An option can start with one fact, `Evidence:`, which is `sketch`, `mockup`, `prototype`, `spike` or `measurement`, so the engineer knows whether to judge direction or detail. The rest is its detail: trade-offs and media.
-- A fact's name counts in any capitals, and when every item in the list is `Key: value` and at least one name is known, `check` warns about each unknown name.
+- An opening list holds facts when every item is one `Key: value` line, and either at least one name is known, in any capitals, or every name starts with a capital. `check` warns about each unknown name in it. Any other list is context, or an option's detail.
 
 Media is an ordinary Markdown image or link with a relative path. The page shows images, including SVG, as zoomable figures. It plays a link to a local `.mp4`, `.webm` or `.mov` file as video, and opens a link to a local `.html` file, such as a prototype, in a sandboxed frame. Other links stay links.
 
