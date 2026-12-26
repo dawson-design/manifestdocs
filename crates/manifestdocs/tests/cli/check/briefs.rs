@@ -1,6 +1,8 @@
 //! `check` on decision briefs: each brief's frontmatter, questions, options and facts, and
 //! node IDs under the reserved folders.
 
+use std::fs;
+
 use serde_json::Value;
 
 use crate::support::{Fixture, Run, node};
@@ -345,6 +347,44 @@ fn ignores_a_brief_file_without_frontmatter() {
 
     assert_eq!(run.stdout, "2 nodes: no problems\n");
     assert_eq!(run.code, 0);
+}
+
+#[test]
+fn reports_a_brief_that_isnt_utf8_and_checks_the_other_briefs() {
+    let root = node("fd-000001", "Demo");
+    let search = node("fd-000002", "Search");
+    let other = "search/briefs/filters/brief.md";
+    let other_head = HEAD.replace("br-4c9e21a", "br-5d0f32b");
+    let question = "## D1. Which engine?\n\n**Recommendation.** (a).\n\n### a. One\n\n### b. Two\n";
+    let fixture = Fixture::new(
+        "briefs-not-utf8",
+        &[
+            ("manifestdocs.yaml", "name: demo\n"),
+            ("demo.md", &root),
+            ("search/search.md", &search),
+            (FILE, ""),
+            (other, &format!("{other_head}{question}")),
+        ],
+    );
+    let with_byte_order_mark = format!("\u{feff}{}", with_body(question));
+    let utf16: Vec<u8> = with_byte_order_mark
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    fs::write(fixture.path(FILE), utf16).expect("write a fixture file");
+
+    let run = fixture.check("");
+
+    assert_eq!(
+        run.stdout,
+        format!(
+            "{other}:5: warning: `topic` isn't `filters`, the name of the brief's folder\n\
+             {FILE}: error: file isn't UTF-8 text, so it wasn't checked; save it as UTF-8\n\
+             \n2 nodes: 1 error, 1 warning\n"
+        )
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.code, 1);
 }
 
 #[test]
