@@ -66,11 +66,6 @@ fn reports_each_record_frontmatter_problem_at_its_line() {
             "2: error: malformed decision ID `dc-12`: expected `dc-` and 7 lowercase hex characters",
         ),
         (
-            "records-node-id",
-            "---\nid: fd-000009\nnode: fd-000002\ntitle: \"Engine\"\nstatus: accepted\ntopic: engine\ndate: 2026-10-28\n---\n",
-            "2: error: malformed decision ID `fd-000009`: expected `dc-` and 7 lowercase hex characters",
-        ),
-        (
             "records-malformed-node",
             "---\nid: dc-0000001\nnode: fd-12\ntitle: \"Engine\"\nstatus: accepted\ntopic: engine\ndate: 2026-10-28\n---\n",
             "3: error: malformed node ID `fd-12`: expected `fd-` and 6 lowercase hex characters",
@@ -131,6 +126,24 @@ fn reports_each_record_frontmatter_problem_at_its_line() {
         );
         assert_eq!(run.code, 1, "{name}");
     }
+}
+
+#[test]
+fn reports_a_node_id_in_a_record_as_malformed_and_in_a_reserved_folder() {
+    let file = "search/decisions/2026-10-28-engine.md";
+    let text = record("fd-000009", "engine", "accepted");
+
+    let run = check_records("records-node-id", &[(file, &text)]);
+
+    assert_eq!(
+        run.stdout,
+        format!(
+            "{file}:2: error: node ID `fd-000009` under a `decisions/` folder: a folder named `decisions` is never a node, nor is any folder in it\n\
+             {file}:2: error: malformed decision ID `fd-000009`: expected `dc-` and 7 lowercase hex characters\n\
+             \n2 nodes: 2 errors\n"
+        )
+    );
+    assert_eq!(run.code, 1);
 }
 
 #[test]

@@ -13,7 +13,7 @@ A tree is the folder with `manifestdocs.yaml`. Each feature is a folder with a n
 ## Add a node
 
 1. Run `manifestdocs tree` to see where the feature belongs. A node's parent is the nearest folder above it that is a node.
-2. Make the folder in kebab case, such as `recipe-import/`, and the node file inside it with the same name: `recipe-import/recipe-import.md`. Never name a folder `decisions`, which holds decision records.
+2. Make the folder in kebab case, such as `recipe-import/`, and the node file inside it with the same name: `recipe-import/recipe-import.md`. Never name a folder `decisions` or `briefs`, which hold decision records and decision briefs.
 3. Make the ID with `openssl rand -hex 3` and put `fd-` in front. Run `manifestdocs show fd-<hex>`. It must say `no node`; if not, make another.
 4. Write the frontmatter:
 

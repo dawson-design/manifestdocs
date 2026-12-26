@@ -1,4 +1,7 @@
-//! `check` on decision briefs: each brief's frontmatter, questions, options and facts.
+//! `check` on decision briefs: each brief's frontmatter, questions, options and facts, and
+//! node IDs under the reserved folders.
+
+use serde_json::Value;
 
 use crate::support::{Fixture, Run, node};
 
@@ -44,6 +47,87 @@ fn passes_a_brief_that_leaves_out_its_optional_fields_and_facts() {
     let body = "## D1. Which engine?\n\n**Recommendation.** (a).\n\n### a. One\n\n### b. Two\n";
 
     let run = check_brief("briefs-minimal", &format!("{head}{body}"));
+
+    assert_eq!(run.stdout, "2 nodes: no problems\n");
+    assert_eq!(run.code, 0);
+}
+
+#[test]
+fn reports_each_node_in_a_briefs_folder_on_its_id_line() {
+    let root = node("fd-000001", "Demo");
+    let briefs = node("fd-000002", "Briefs");
+    let inbox = node("fd-000003", "Inbox");
+    let fixture = Fixture::new(
+        "briefs-node-in-folder",
+        &[
+            ("manifestdocs.yaml", "name: demo\n"),
+            ("demo.md", &root),
+            ("briefs/briefs.md", &briefs),
+            ("briefs/inbox/inbox.md", &inbox),
+        ],
+    );
+
+    let run = fixture.check("");
+    let json = fixture.run("", &["check", "--json"]);
+
+    let never = "a folder named `briefs` is never a node, nor is any folder in it";
+    assert_eq!(
+        run.stdout,
+        format!(
+            "briefs/briefs.md:2: error: node ID `fd-000002` under a `briefs/` folder: {never}\n\
+             briefs/inbox/inbox.md:2: error: node ID `fd-000003` under a `briefs/` folder: {never}\n\
+             \n1 node: 2 errors\n"
+        )
+    );
+    assert_eq!(run.code, 1);
+    let output: Value = serde_json::from_str(&json.stdout).expect("stdout is one JSON object");
+    let findings = output["data"]["findings"].as_array().expect("a list");
+    let codes: Vec<&Value> = findings.iter().map(|finding| &finding["code"]).collect();
+    assert_eq!(
+        codes,
+        ["node_in_reserved_folder", "node_in_reserved_folder"]
+    );
+}
+
+#[test]
+fn reports_a_node_in_a_decisions_folder_as_in_a_reserved_folder() {
+    let root = node("fd-000001", "Demo");
+    let decisions = node("fd-000002", "Decisions");
+    let fixture = Fixture::new(
+        "briefs-node-in-records-folder",
+        &[
+            ("manifestdocs.yaml", "name: demo\n"),
+            ("demo.md", &root),
+            ("decisions/decisions.md", &decisions),
+        ],
+    );
+
+    let run = fixture.check("");
+
+    let problem = "decisions/decisions.md:2: error: node ID `fd-000002` under a `decisions/` folder: a folder named `decisions` is never a node, nor is any folder in it\n";
+    assert!(run.stdout.contains(problem), "{}", run.stdout);
+    assert_eq!(run.code, 1);
+}
+
+#[test]
+fn allows_brief_and_decision_ids_in_reserved_folders() {
+    let root = node("fd-000001", "Demo");
+    let search = node("fd-000002", "Search");
+    let record = "---\nid: dc-0000001\nnode: fd-000002\ntitle: \"Engine\"\nstatus: accepted\ntopic: engine\ndate: 2026-11-09\n---\n";
+    let fixture = Fixture::new(
+        "briefs-reserved-ids",
+        &[
+            ("manifestdocs.yaml", "name: demo\n"),
+            ("demo.md", &root),
+            ("search/search.md", &search),
+            ("search/briefs/search-layout/list.svg", "<svg/>"),
+            ("search/briefs/search-layout/grid-proto.html", "<p>grid</p>"),
+            (FILE, &with_body(QUESTION)),
+            ("search/decisions/decisions.md", record),
+        ],
+    );
+
+    let run = fixture.check("");
 
     assert_eq!(run.stdout, "2 nodes: no problems\n");
     assert_eq!(run.code, 0);
