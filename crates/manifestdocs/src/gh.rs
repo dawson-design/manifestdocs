@@ -58,28 +58,27 @@ pub fn lookup_issues(
     Ok(lookups)
 }
 
+/// Each issue's lookup in a batch's answer, read as `read_aliases` reads it, with one
+/// difference: an error on the repo that isn't NOT_FOUND, such as FORBIDDEN, fails the batch
+/// instead of each issue, so `check` skips the repo's work items with one note.
 fn read_lookups(response: &Value, numbers: &[u64]) -> Result<Vec<(u64, Lookup)>, String> {
     let repository = response.pointer("/data/repository").unwrap_or(&Value::Null);
-    if repository.is_null() {
-        return match error_at(response, &["repository"]) {
-            Some((true, _)) => Ok(numbers.iter().map(|n| (*n, Lookup::NotFound)).collect()),
-            Some((false, message)) => Err(message),
-            None => Err(first_error(response)),
-        };
+    if let (true, Some((false, message))) =
+        (repository.is_null(), error_at(response, &["repository"]))
+    {
+        return Err(message);
     }
-    let lookup = |number: u64| {
-        let alias = format!("i{number}");
-        if let Some(issue) = repository.get(&alias).filter(|issue| issue.is_object()) {
-            let body = issue.get("body").and_then(Value::as_str);
-            return Lookup::Found(body.map(str::to_owned));
-        }
-        match error_at(response, &["repository", &alias]) {
-            Some((true, _)) => Lookup::NotFound,
-            Some((false, message)) => Lookup::Failed(message),
-            None => Lookup::Failed("no answer from `gh`".into()),
-        }
+    let body = |issue: &Value, _: &str| {
+        let body = issue.get("body").and_then(Value::as_str);
+        Some(body.map(str::to_owned))
     };
-    Ok(numbers.iter().map(|n| (*n, lookup(*n))).collect())
+    let answers = read_aliases(response, numbers, body)?;
+    let lookup = |answer| match answer {
+        Answer::Found(body) => Lookup::Found(body),
+        Answer::NotFound => Lookup::NotFound,
+        Answer::Failed(message) => Lookup::Failed(message),
+    };
+    Ok(answers.into_iter().map(|(n, a)| (n, lookup(a))).collect())
 }
 
 /// Whether the GraphQL error at `path` is NOT_FOUND, and its message.
@@ -666,6 +665,13 @@ mod tests {
     fn fails_the_batch_when_the_answer_has_no_repository() {
         let response = r#"{"errors":[{"type":"RATE_LIMITED","message":"slow down"}]}"#;
         assert_eq!(lookups(response, &[1]), Err("slow down".into()));
+    }
+
+    #[test]
+    fn fails_the_batch_when_gh_cant_access_the_repo() {
+        let response = r#"{"data":{"repository":null},
+            "errors":[{"type":"FORBIDDEN","path":["repository"],"message":"needs SAML"}]}"#;
+        assert_eq!(lookups(response, &[1, 2]), Err("needs SAML".into()));
     }
 
     #[test]
