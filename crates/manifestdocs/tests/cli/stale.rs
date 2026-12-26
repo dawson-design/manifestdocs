@@ -417,7 +417,7 @@ fn reports_a_spec_ref_that_isnt_a_commit_in_the_docs_clone() {
          Search (fd-000002, draft)  search/search.md\n  \
          can't check it: its spec-ref `0000000` isn't a commit in the docs clone\n\
          \n\
-         1 open issue: none stale, 1 not checked\n"
+         0 open issues: none stale, 1 not checked\n"
     );
     assert_eq!(run.code, 1);
 }
@@ -576,7 +576,8 @@ fn prints_stale_and_unchecked_issues_as_json() {
             "schema": 1,
             "command": "stale",
             "data": {
-                "open": 2,
+                // Only the issue compared: the other's spec-ref isn't a commit.
+                "open": 1,
                 "stale": [{
                     "issue": "acme/docs#41",
                     "title": "Recipe search",
@@ -599,6 +600,33 @@ fn prints_stale_and_unchecked_issues_as_json() {
         })
     );
     assert_eq!(run.code, 1);
+}
+
+/// An issue linked to two nodes is compared, and listed, for each, and counted once.
+#[test]
+fn counts_an_issue_linked_to_two_nodes_once() {
+    let work = "acme/docs#41, acme/docs#42";
+    let (fixture, first) = docs("stale-two-nodes", work, work);
+    edit_search(&fixture, "", work);
+    let filters = format!("{}More.\n", feature("fd-000003", "Filters", work));
+    fs::write(fixture.path("search/filters/filters.md"), filters).unwrap();
+    publish(&fixture, "", LATER);
+    planned_issue(&fixture, &first);
+    fixture.gh_unreadable_issue("github.com", "acme/docs#42");
+
+    let run = fixture.run_with_gh("", &["stale"]);
+    let json = fixture.run_with_gh("", &["stale", "--json"]);
+
+    assert!(
+        run.stdout
+            .ends_with("\n1 open issue: 1 stale, 1 not checked\n"),
+        "{}",
+        run.stdout
+    );
+    let data = &serde_json::from_str::<Value>(&json.stdout).expect("JSON output")["data"];
+    assert_eq!(data["open"], 1);
+    let listed = |list: &str| data[list].as_array().map(Vec::len);
+    assert_eq!((listed("stale"), listed("not_checked")), (Some(2), Some(2)));
 }
 
 /// Has the fake `gh` know `acme/docs#41`, Recipe search, planned against `spec_ref`.
@@ -638,7 +666,7 @@ fn reports_a_spec_ref_outside_the_history_read_as_not_checked() {
              Search (fd-000002, draft)  search/search.md\n  \
              can't check it: its spec-ref `{proposal}` isn't in the history of `HEAD`\n\
              \n\
-             1 open issue: none stale, 1 not checked\n"
+             0 open issues: none stale, 1 not checked\n"
         )
     );
     assert_eq!(run.code, 1);
@@ -696,7 +724,7 @@ fn reports_an_issue_whose_diff_a_partial_clone_cant_read_as_not_checked() {
     assert!(run.stdout.contains(&why), "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .ends_with("\n1 open issue: none stale, 1 not checked\n")
+            .ends_with("\n0 open issues: none stale, 1 not checked\n")
     );
     assert_eq!(run.code, 1);
 }
@@ -993,7 +1021,7 @@ fn reports_an_issue_whose_history_a_treeless_clone_cant_read_as_not_checked() {
     assert!(run.stdout.contains(&why), "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .ends_with("\n1 open issue: none stale, 1 not checked\n")
+            .ends_with("\n0 open issues: none stale, 1 not checked\n")
     );
     assert_eq!(run.code, 1);
 }

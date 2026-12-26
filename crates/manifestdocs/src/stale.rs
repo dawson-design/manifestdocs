@@ -18,7 +18,7 @@ use manifestdocs_core::stale::{
     only_work_changed, watched,
 };
 use manifestdocs_core::tree::{Entry, Tree, node_files_to_read, read_tree};
-use manifestdocs_core::work::{Issue, IssueBody, Takeovers, Unreadable, work_links};
+use manifestdocs_core::work::{Issue, IssueBody, IssueKey, Takeovers, Unreadable, work_links};
 use serde::Serialize;
 
 use crate::files::{self, ByDefault, Docs, DocsSource};
@@ -178,6 +178,10 @@ enum Outcome<'a> {
 impl Outcome<'_> {
     fn is_reported(&self) -> bool {
         !matches!(self, Self::Current)
+    }
+
+    fn is_compared(&self) -> bool {
+        matches!(self, Self::Current | Self::Stale(_))
     }
 }
 
@@ -518,14 +522,15 @@ fn push_change(change: &Change, context: &Context, out: &mut String) {
     }
 }
 
-/// Such as `3 open issues: 1 stale, 1 not checked`.
+/// Such as `3 open issues: 1 stale, 1 not checked`, where the open issues are the ones
+/// compared, as in the JSON output.
 fn summary(checked: &[Checked]) -> String {
-    let open = checked.iter().filter(|item| item.issue.is_some()).count();
+    let open = count_issues(checked, Outcome::is_compared);
     let count = |stale: bool| {
-        let reported = checked.iter().filter(|item| item.outcome.is_reported());
-        let stale_or_not =
-            reported.filter(|item| matches!(item.outcome, Outcome::Stale(_)) == stale);
-        stale_or_not.count()
+        let stale_or_not = |outcome: &Outcome| {
+            outcome.is_reported() && matches!(outcome, Outcome::Stale(_)) == stale
+        };
+        count_issues(checked, stale_or_not)
     };
     let mut parts = vec![match count(true) {
         0 => "none stale".to_owned(),
@@ -535,6 +540,18 @@ fn summary(checked: &[Checked]) -> String {
         parts.push(format!("{not_checked} not checked"));
     }
     format!("{}: {}\n", plural(open, "open issue"), parts.join(", "))
+}
+
+/// The issues whose outcome `keep` accepts, each counted once however many nodes it's
+/// linked to. A sub-issue GitHub listed but couldn't return has no reference, so each counts.
+fn count_issues<'a>(checked: &[Checked<'a>], keep: impl Fn(&Outcome<'a>) -> bool) -> usize {
+    let mut seen = BTreeSet::new();
+    let kept = checked.iter().filter(|item| keep(&item.outcome));
+    kept.filter(|item| {
+        let first = |reference| seen.insert(IssueKey::from(reference));
+        item.reference.is_none_or(first)
+    })
+    .count()
 }
 
 #[derive(Serialize)]
@@ -584,7 +601,7 @@ struct NotChecked<'a> {
 
 fn data<'a>(checked: &'a [Checked<'a>], context: &Context) -> StaleData<'a> {
     let mut data = StaleData {
-        open: checked.iter().filter(|item| item.issue.is_some()).count(),
+        open: count_issues(checked, Outcome::is_compared),
         stale: Vec::new(),
         not_checked: Vec::new(),
     };
