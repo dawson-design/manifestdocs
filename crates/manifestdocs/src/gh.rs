@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
+use std::mem;
 use std::process::Command;
 
 use manifestdocs_core::refs::{Host, IssueRef, RepoRef};
@@ -37,7 +38,7 @@ const AUTH_REQUIRED: i32 = 4;
 
 const SEARCH_QUERY: &str = "query($q: String!, $cursor: String) { \
     search(query: $q, type: ISSUE, first: 100, after: $cursor) { \
-    issueCount pageInfo { hasNextPage endCursor } nodes { ... on Issue { number body } } } }";
+    issueCount pageInfo { hasNextPage endCursor } nodes { ... on Issue { number body createdAt } } } }";
 
 /// Asks whether each of `numbers` is an issue in `repo` that `gh` can read, in batches of
 /// up to 100 issues per query. With `bodies`, the same query reads each issue's body. An
@@ -106,22 +107,73 @@ fn message(error: &Value) -> String {
     message.unwrap_or("unknown GraphQL error").to_owned()
 }
 
-/// What a search of one repo found.
-#[derive(Debug, Default)]
-pub struct SearchResults {
-    pub issues: Vec<IssueBody>,
-    /// How many results were read. GitHub search returns at most 1,000.
-    pub read: u64,
-    /// How many results GitHub counted.
-    pub total: u64,
+/// Every issue in `repo` whose body has the phrase `feature: fd-`, each once, oldest first.
+/// GitHub search returns at most 1,000 results, so when a search counts more than it read,
+/// another search reads on from the last result's creation time. Search ignores the
+/// punctuation, so the caller parses each body for the `feature:` line itself.
+pub fn search_issues(host: &Host, repo: &RepoRef) -> Result<Vec<IssueBody>, GhError> {
+    let mut issues = Vec::new();
+    let mut numbers = BTreeSet::new();
+    let mut from: Option<String> = None;
+    let mut starts = BTreeSet::new();
+    loop {
+        let mut window = search_window(host, repo, from.as_deref())?;
+        let found = mem::take(&mut window.issues).into_iter();
+        issues.extend(found.filter(|found| numbers.insert(found.issue.number())));
+        if window.read >= window.total {
+            return Ok(issues);
+        }
+        // A search from a time already searched from would read the same results forever.
+        match &window.last_created {
+            Some(next) if starts.insert(next.clone()) => from = Some(next.clone()),
+            _ => return Err(GhError::Failed(stuck(&window, from.as_deref()))),
+        }
+    }
 }
 
-/// Every issue in `repo` whose body has the phrase `feature: fd-`, read page by page, oldest
-/// first so pages don't shift while they're read. Search ignores the punctuation, so the
-/// caller parses each body for the `feature:` line itself.
-pub fn search_issues(host: &Host, repo: &RepoRef) -> Result<SearchResults, GhError> {
-    let q = format!("repo:{repo} is:issue in:body \"feature: fd-\" sort:created-asc");
-    let mut results = SearchResults::default();
+/// What one search read, page by page: the issues, how many results it read and GitHub
+/// counted, and when the last result was created.
+#[derive(Default)]
+struct Window {
+    issues: Vec<IssueBody>,
+    read: u64,
+    total: u64,
+    last_created: Option<String>,
+}
+
+impl Window {
+    /// Adds one page of results.
+    fn add(&mut self, repo: &RepoRef, page: &Value) {
+        let nodes = page.get("nodes").and_then(Value::as_array);
+        let nodes = nodes.map_or(&[][..], Vec::as_slice);
+        self.read += nodes.len() as u64;
+        self.total = page.get("issueCount").and_then(Value::as_u64).unwrap_or(0);
+        self.issues.extend(issue_bodies(repo, nodes));
+        let created = nodes
+            .iter()
+            .rev()
+            .find_map(|node| node.get("createdAt")?.as_str());
+        self.last_created = created.map(str::to_owned).or(self.last_created.take());
+    }
+}
+
+/// Why a search can't read on past GitHub's limit, for `window`, searched from `from`.
+fn stuck(window: &Window, from: Option<&str>) -> String {
+    let created = from.map_or(String::new(), |from| {
+        format!(" created at or after `{from}`")
+    });
+    format!(
+        "GitHub search stopped at {} of {} issues{created}, with no new creation time to search from",
+        window.read, window.total
+    )
+}
+
+/// One search of `repo`, for the issues created at or after `from` when it's given, read page
+/// by page, oldest first so pages don't shift while they're read.
+fn search_window(host: &Host, repo: &RepoRef, from: Option<&str>) -> Result<Window, GhError> {
+    let created = from.map_or(String::new(), |from| format!(" created:>={from}"));
+    let q = format!("repo:{repo} is:issue in:body \"feature: fd-\"{created} sort:created-asc");
+    let mut window = Window::default();
     let mut cursor: Option<String> = None;
     let mut seen = BTreeSet::new();
     loop {
@@ -129,14 +181,10 @@ pub fn search_issues(host: &Host, repo: &RepoRef) -> Result<SearchResults, GhErr
         fields.extend(cursor.as_deref().map(|cursor| ("cursor", cursor)));
         let response = graphql(host, &fields)?;
         let page = search_page(&response).map_err(GhError::Failed)?;
-        let nodes = page.get("nodes").and_then(Value::as_array);
-        let nodes = nodes.map_or(&[][..], Vec::as_slice);
-        results.read += nodes.len() as u64;
-        results.total = page.get("issueCount").and_then(Value::as_u64).unwrap_or(0);
-        results.issues.extend(issue_bodies(repo, nodes));
+        window.add(repo, page);
         cursor = next_page(page);
         match &cursor {
-            None => return Ok(results),
+            None => return Ok(window),
             // A repeated cursor would read the same page forever.
             Some(next) if !seen.insert(next.clone()) => {
                 return Err(GhError::Failed(format!(

@@ -507,19 +507,92 @@ fn fails_when_an_issue_needs_the_default_branch_and_origin_head_is_unset() {
     assert_eq!(run.code, 2);
 }
 
+/// When each issue was created, for searches that read past GitHub's limit.
+const DAY_1: &str = "2026-10-01T09:30:00Z";
+const DAY_2: &str = "2026-10-02T09:30:00Z";
+const DAY_3: &str = "2026-10-03T09:30:00Z";
+
 #[test]
-fn notes_a_search_for_feature_lines_that_stopped_at_githubs_limit() {
-    let (fixture, _) = docs("stale-search-limit", "", "");
-    fixture.gh_search_page("github.com", "acme/docs", None, &[], None, 1200);
+fn compares_the_issues_a_search_finds_past_githubs_limit() {
+    let (fixture, first) = docs("stale-search-windows", "", "");
+    edit_search(&fixture, "", "");
+    let later = publish(&fixture, "", LATER);
+    let named = format!("feature: fd-000002\n{}", planned_against(&first));
+    let named = named.as_str();
+    // GitHub stops at its limit, here 2 of 3, so a search from #71's creation reads the rest.
+    let found = [(70, named, DAY_1), (71, named, DAY_2)];
+    fixture.gh_search_window("github.com", "acme/docs", None, &found, 3);
+    let rest = [(71, named, DAY_2), (72, named, DAY_3)];
+    fixture.gh_search_window("github.com", "acme/docs", Some(DAY_2), &rest, 2);
+    for (number, title) in [
+        (70, "Search speed"),
+        (71, "Search ranking"),
+        (72, "Search typos"),
+    ] {
+        let details = GhIssue {
+            title,
+            body: named,
+            ..GhIssue::default()
+        };
+        issue(&fixture, number, details);
+    }
 
     let run = fixture.run_with_gh("", &["stale"]);
 
+    let block = |issue: &str| {
+        format!(
+            "{issue}\n  \
+             Search (fd-000002, draft)  search/search.md\n  \
+             changed in {} (2026-10-10) after its spec-ref {} (2026-10-01)\n    \
+             search/search.md (+1 -0)\n",
+            short(&fixture, "", &later),
+            short(&fixture, "", &first)
+        )
+    };
+    assert_eq!(
+        run.stdout,
+        format!(
+            "{}\n{}\n{}\n3 open issues: 3 stale\n",
+            block("acme/docs#70 Search speed"),
+            block("acme/docs#71 Search ranking"),
+            block("acme/docs#72 Search typos")
+        )
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.code, 1);
+    let searches: Vec<String> = fixture
+        .gh_calls()
+        .iter()
+        .filter_map(|call| call.split_once(" -f q=").map(|(_, q)| q.to_owned()))
+        .collect();
+    assert_eq!(
+        searches,
+        [
+            "repo:acme/docs is:issue in:body \"feature: fd-\" sort:created-asc",
+            "repo:acme/docs is:issue in:body \"feature: fd-\" created:>=2026-10-02T09:30:00Z sort:created-asc",
+        ]
+    );
+}
+
+#[test]
+fn fails_when_a_search_past_githubs_limit_gets_no_further() {
+    let (fixture, _) = docs("stale-search-stuck", "", "");
+    let named = "feature: fd-000002\n";
+    let found = [(70, named, DAY_1), (71, named, DAY_2)];
+    fixture.gh_search_window("github.com", "acme/docs", None, &found, 3);
+    // A second search from #71's creation that again stops at #71 would repeat forever.
+    let stuck = [(71, named, DAY_2)];
+    fixture.gh_search_window("github.com", "acme/docs", Some(DAY_2), &stuck, 2);
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    assert_eq!(run.stdout, "");
     assert_eq!(
         run.stderr,
-        "note: the search of `acme/docs` for `feature:` lines stopped at 0 of 1200 issues, \
-         since GitHub search returns at most 1,000\n"
+        "error: `gh` failed: GitHub search stopped at 1 of 2 issues created at or after \
+         `2026-10-02T09:30:00Z`, with no new creation time to search from\n"
     );
-    assert_eq!(run.stdout, "0 open issues: none stale\n");
+    assert_eq!(run.code, 2);
 }
 
 #[test]

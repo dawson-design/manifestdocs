@@ -69,14 +69,7 @@ fn search(host: &Host, config: &TreeConfig, snapshot: &Snapshot) -> Result<Vec<I
     };
     let mut named = Vec::new();
     for repo in &links.searched_repos {
-        let found = gh::search_issues(host, repo)?;
-        if found.total > found.read {
-            eprintln!(
-                "note: the search of `{repo}` for `feature:` lines stopped at {} of {} issues, since GitHub search returns at most 1,000",
-                found.read, found.total
-            );
-        }
-        named.extend(found.issues);
+        named.extend(gh::search_issues(host, repo)?);
     }
     Ok(named)
 }

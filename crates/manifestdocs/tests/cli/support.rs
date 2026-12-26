@@ -149,15 +149,37 @@ impl Fixture {
             .iter()
             .map(|(number, body)| format!(r#"{{"number":{number},"body":{}}}"#, json(body)))
             .collect();
-        let page_info = match next {
-            Some(next) => format!(r#"{{"hasNextPage":true,"endCursor":{}}}"#, json(next)),
-            None => r#"{"hasNextPage":false,"endCursor":null}"#.to_owned(),
-        };
-        let response = format!(
-            r#"{{"data":{{"search":{{"issueCount":{total},"pageInfo":{page_info},"nodes":[{}]}}}}}}"#,
-            nodes.join(",")
+        self.gh_search_answer(host, repo, cursor, &search_response(&nodes, next, total));
+    }
+
+    /// Has the fake `gh` answer a search of `repo` on `host` with one page of `found`, as
+    /// numbers, bodies and creation times, and `total` as GitHub's count of every result.
+    /// With `created`, it answers the search for issues created at or after that time, which
+    /// reads on past GitHub's limit of 1,000 results.
+    pub fn gh_search_window(
+        &self,
+        host: &str,
+        repo: &str,
+        created: Option<&str>,
+        found: &[(u64, &str, &str)],
+        total: usize,
+    ) {
+        let nodes: Vec<String> = found
+            .iter()
+            .map(|(number, body, created)| {
+                format!(
+                    r#"{{"number":{number},"body":{},"createdAt":{}}}"#,
+                    json(body),
+                    json(created)
+                )
+            })
+            .collect();
+        let window = created.map_or(String::new(), |created| format!("from-{created}/"));
+        let response = search_response(&nodes, None, total);
+        self.write_gh(
+            &format!("search/{host}/{repo}/{window}first.json"),
+            &response,
         );
-        self.gh_search_answer(host, repo, cursor, &response);
     }
 
     /// Has the fake `gh` answer a search of `repo` on `host` from `cursor` (`None` for the
@@ -409,6 +431,19 @@ fn sub_issue_page(issues: &[&str], next: Option<String>) -> String {
     )
 }
 
+/// The JSON `gh api graphql` prints for one page of a search: `nodes`, `next` as the cursor
+/// of the page after, if any, and `total` as GitHub's count of every result.
+fn search_response(nodes: &[String], next: Option<&str>, total: usize) -> String {
+    let page_info = match next {
+        Some(next) => format!(r#"{{"hasNextPage":true,"endCursor":{}}}"#, json(next)),
+        None => r#"{"hasNextPage":false,"endCursor":null}"#.to_owned(),
+    };
+    format!(
+        r#"{{"data":{{"search":{{"issueCount":{total},"pageInfo":{page_info},"nodes":[{}]}}}}}}"#,
+        nodes.join(",")
+    )
+}
+
 /// `text` as a JSON string.
 fn json(text: &str) -> String {
     let escaped = text
@@ -470,7 +505,9 @@ case "$query" in
 esac
 if [ -n "$q" ]; then
   repo=$(printf '%s\n' "$q" | sed -n 's/.*repo:\([^ ]*\).*/\1/p')
-  file="$dir/search/$host/$repo/${{cursor:-first}}.json"
+  # A search for issues created at or after a time, which reads past GitHub's limit.
+  created=$(printf '%s\n' "$q" | sed -n 's/.*created:>=\([^ ]*\).*/\1/p')
+  file="$dir/search/$host/$repo/${{created:+from-$created/}}${{cursor:-first}}.json"
   [ -f "$file" ] || fail "no search results for $repo on $host"
   cat "$file"
   if grep -q '"errors"' "$file"; then exit 1; fi
