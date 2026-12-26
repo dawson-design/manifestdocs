@@ -44,8 +44,8 @@ The [product brief](product.md) covers the problem, users, concepts, prior art a
 ## Rules the tool supports
 
 - Issues point to docs and never restate them.
-- A decision is real once it merges into the docs repo. Comments and sessions can discuss it.
-- People make decisions. Agents notice and draft them, and the engineer confirms.
+- A decision is in force once it's accepted. A proposed record is visible, marked proposed, until a person accepts or rejects it. Comments and sessions can discuss either.
+- People make decisions. Agents notice and draft them, and a person confirms, in the session or later.
 - The binary never calls a model. Agents do the judgment; Manifest Docs stores, validates and retrieves.
 - The binary reads from GitHub and never writes to it. Agents write with `gh`.
 - Each link is recorded in one place. A feature node lists its top-level work items, and their sub-issues inherit the link.
@@ -63,5 +63,10 @@ The [product brief](product.md) covers the problem, users, concepts, prior art a
 - [Decision briefs](decision-briefs/decision-briefs.md)
 - [Local site](local-site/local-site.md)
 - [Claude Code plugin](plugin/plugin.md)
-- [Sandbox use](sandbox/sandbox.md)
 - [Distribution](distribution/distribution.md)
+
+## Ways to use it
+
+- [Solo use](solo/solo.md)
+- [Team use](team/team.md)
+- [Factory use](factory/factory.md)

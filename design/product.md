@@ -11,6 +11,8 @@ Agents fall into the gap between the two. An issue gives them the task without t
 
 Coding sessions add a third gap. An engineer makes real decisions while pairing with an agent: which approach to take, which convention to follow, which idea failed and why. Claude often saves these as memories, but that memory is local to one user. The next engineer, and every other agent, starts without it. The decision exists only in a transcript nobody will read again.
 
+Some decisions are made by looking: at concept art, screen mockups, diagrams or prototypes. Without a shared place to show them, agents build one-off review pages, the owner's pick comes back as a chat message, and the outcome is copied by hand into a log with no link back to the evidence. The list of open questions goes stale.
+
 The earlier version of Manifest tried to solve this with a hosted platform: an MCP server, a web app, a database and auth. It grew too large. The core ideas, context as a feature tree and decisions written back as shared memory, work without any of that.
 
 ## Users
@@ -18,9 +20,9 @@ The earlier version of Manifest tried to solve this with a hosted platform: an M
 | User | Need |
 |---|---|
 | Coding agent | Read the requirements, decisions and work hierarchy for its issue before planning |
-| Solo developer | Keep a personal software factory's agents aligned with game rules and design docs |
-| Engineering team | Keep specs, ADRs and stories consistent across several code repos and a shared docs repo |
-| Factory tooling | Build `.context/` for each agent run, gate docs PRs in CI, report stale issues |
+| [Solo developer](solo/solo.md) | Keep a personal project's agents aligned with its rules, design docs and visual choices |
+| [Engineering team](team/team.md) | Keep specs, ADRs and stories consistent across several code repos and a shared docs repo |
+| [Factory tooling](factory/factory.md) | Build `.context/` for each agent run, land each run's decisions as proposed records, report stale issues |
 | Coding agent in a session | Notice when the engineer makes a significant decision and propose a record of it |
 | Docs-lane agent | Draft ADRs and spec updates from decisions captured in issues and PR results |
 

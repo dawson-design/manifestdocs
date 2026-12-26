@@ -142,9 +142,20 @@ General notes:
 Keep the filters' order from the current page.
 ```
 
-`Answered: n of m` counts only questions with no record, and the block leaves out questions a record already decided. The `General notes:` lines come last, and only when the engineer wrote some.
+`Answered: n of m` counts only questions with no accepted record, and the block leaves out questions an accepted record already decided. A question whose records are only proposed stays open, so the engineer can review an agent's pick. The `General notes:` lines come last, and only when the engineer wrote some.
 
-The `manifestdocs-brief` skill turns the block into records. It writes the block verbatim to `answers.md`, then drafts a record for each question answered Pick, Pick with changes or Other, with `brief: br-4c9e21a#D1`, and the engineer confirms, edits or drops each one before `mfd decide` writes it. When any question was answered Revise, the skill writes the next round as a new brief, with `mfd brief new --supersedes`. The new round carries the revised questions and drops the decided ones. When every question has a record, the skill sets `status: decided`. A brief no longer needed is set to `withdrawn` by hand. The records and the brief go out together, published by the tree's `changes` setting.
+The `manifestdocs-brief` skill turns the block into records. It writes the block verbatim to `answers.md`, then drafts a record for each question answered Pick, Pick with changes or Other, with `brief: br-4c9e21a#D1`, and the engineer confirms, edits or drops each one before `mfd decide` writes it. When any question was answered Revise, the skill writes the next round as a new brief, with `mfd brief new --supersedes`. The new round carries the revised questions and drops the decided ones. When every question has an accepted record, the skill sets `status: decided`. A brief no longer needed is set to `withdrawn` by hand. The records and the brief go out together, published by the tree's `changes` setting.
+
+### Answered by an agent
+
+In an unattended run, such as a [factory](../factory/factory.md) run, an agent can answer a brief in place of a person:
+
+- It reads `brief.md` itself, because `context` lists a brief's open questions but never its options.
+- It answers each question Pick, Pick with changes, Other or Defer, never Revise, so runs can't loop through rounds.
+- It defers every question marked `Reversible: no`, and never answers a brief its own run wrote.
+- Its answer block adds `Answered by: agent (<role>)` after `Date:`, and its records are `proposed`, each with its `brief` link.
+
+The brief stays `open` until a person accepts the records. Its page links each question to the agent's proposed record, and the engineer agrees by picking the same option, or answers differently. On paste-back, the skill accepts the agent's record when the engineer picked the same option unchanged, and otherwise drafts a record that supersedes it. The agent's `answers.md` and any change to the brief's status go through the factory's pull request for a person, as [factory use](../factory/factory.md#after-a-run) sets out.
 
 ## Viewing
 
@@ -173,6 +184,10 @@ Each record drafted from a brief SHALL name the brief and question it answers.
 #### Scenario: Revise
 - WHEN the engineer answers D2 with "revise"
 - THEN no record is written for D2, and round 2 of the brief carries D2 with `supersedes: br-4c9e21a`
+
+#### Scenario: An agent answers
+- WHEN an unattended run answers a brief whose D1 can be reversed and whose D2 is marked `Reversible: no`
+- THEN the run writes a proposed record for D1 with `brief: br-4c9e21a#D1`, its answer block defers D2, and the brief stays `open` with D1 linked to its proposed record
 
 ### Requirement: Keep open questions in context
 `context` SHALL list each open brief on the target node and its ancestors, with its undecided questions, and SHALL NOT include their options.

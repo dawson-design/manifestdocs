@@ -2,7 +2,7 @@
 id: dc-7457236
 node: fd-a8ceae
 title: "A question with a record collapses and leaves the answers"
-status: accepted
+status: superseded
 topic: decided-questions
 decided_by: "alastair"
 date: 2026-11-13

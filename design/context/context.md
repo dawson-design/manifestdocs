@@ -48,9 +48,9 @@ Path: recipes
 
 ## Decisions
 - dc-3f1a8c2 (accepted): Search results show 20 recipes per page. Readers rarely scroll past 20 before refining a search.
-- dc-8b07e15 (proposed): Filters apply as the reader picks them, not on submit.
 - dc-5d2c9e0 (accepted): Filters show how many recipes each option leaves. Readers stopped picking filters that emptied the list. Supersedes dc-1a7f3b4: Filters hide options with no results
 - dc-77e01b9 (accepted): Search results show as a card grid. Photos stay readable at a glance. From br-4c9e21a#D1.
+- dc-8b07e15 (proposed): Filters apply as the reader picks them, not on submit.
 
 ## Open briefs
 - br-4c9e21a (round 1): Search results layout. Undecided: D2. Should filters stay open after a pick?

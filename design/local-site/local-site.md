@@ -47,7 +47,7 @@ Light and dark follow the system setting.
 From the top:
 
 1. **Header.** A kicker naming the node, "Decision brief" and the round. Then the title, a standfirst from the intro's first paragraph, and a byline: the status as a pill with text, the date, the question count and the brief's ID in mono. A banner appears when the brief is superseded, "Replaced by round 3", and another lists the brief's `check` findings when it has errors. The page still renders what parsed, so a brief caught mid-edit never goes blank.
-2. **Contents.** "In this brief" lists each question with its state: Unanswered, Answered with the pick, Decided by a record, or Changed since you answered. It sits beside the questions on wide screens and above them on narrow ones. A skip link jumps to the first unanswered question, and a line names what earlier rounds decided.
+2. **Contents.** "In this brief" lists each question with its state: Unanswered, Answered with the pick, Proposed by an agent, Decided by a record, or Changed since you answered. It sits beside the questions on wide screens and above them on narrow ones. A skip link jumps to the first unanswered question, and a line names what earlier rounds decided.
 3. **Questions.** Each question is a `fieldset` whose legend is "D1. question", set as a serif heading under an italic "Question D1" label:
    - **Facts**, as a ruled row: Blocks, Pick (one or any) and Reversible. A one-way decision, `Reversible: no`, reads "No, a one-way decision" in the recommend colour, with an icon.
    - **Drivers**, as a numbered list headed "What the answer must do".
@@ -57,7 +57,7 @@ From the top:
    - **Answer**, as a row of rounded buttons: Pick, Pick with changes, Other, Revise and Defer. Pick with changes asks "What should change?", Other asks "What instead?" and Revise asks "What should change in the next round?". Notes are always there, and **Clear answer** appears once the question is answered.
 4. **Send your answers back.** A band at the end of the page: how many questions are answered, **General notes**, the answer block in mono, and **Copy answers**. A "Copied" status is read out to screen readers. When the clipboard is unavailable, the button selects the block and says "Selected. Press ⌘C to copy". **Clear all answers** offers Undo instead of asking to confirm. The masthead's **Copy answers** link jumps here.
 
-A question decided by a record collapses to "Decided: <record title>", linking to the record. Its options are read-only, it isn't counted in *m*, and it isn't in the answer block.
+A question decided by an accepted record collapses to "Decided: <record title>", linking to the record. Its options are read-only, it isn't counted in *m*, and it isn't in the answer block. A question whose records are only proposed, such as one [an agent answered](../decision-briefs/decision-briefs.md#answered-by-an-agent), stays open, with a note that reads "Proposed by an agent: <record title>" and links to the record. The engineer answers it as usual, picking the agent's option to agree with it.
 
 **Lightbox.** Each figure is a button named "Zoom: <alt text>" that opens a native `<dialog>`. The caption names the option and repeats the alt text. The arrow keys move between the question's figures, a toggle switches between fit and actual size for large diagrams and true-size screens, and closing returns focus to the figure.
 
@@ -74,7 +74,7 @@ Pages opened from disk and from `serve` are different origins, so they don't sha
 
 ## Index
 
-1. **Waiting on you:** open briefs with questions that have no record, newest first. Each entry shows the node as a kicker, the title in the serif, a line from its intro, a pill such as "1 of 4 answered" or "2 questions", the round and date, "Your answers are saved in this browser" when there are any, and a thumbnail of the brief's first figure.
+1. **Waiting on you:** open briefs with questions that have no accepted record, newest first, including briefs an agent answered. Each entry shows the node as a kicker, the title in the serif, a line from its intro, a pill such as "1 of 4 answered" or "2 questions", the round and date, "Your answers are saved in this browser" when there are any, and a thumbnail of the brief's first figure.
 2. **Recently decided:** decided, withdrawn and superseded briefs, with how many of their questions have records.
 3. **By spec:** each node with briefs, and its counts.
 
@@ -241,11 +241,15 @@ An open page SHALL show changes to the files it renders within about a second, w
 - THEN the page keeps the answer and shows "Question reworded since you answered"
 
 ### Requirement: Collapse decided questions
-A brief page SHALL show a question that has a record as decided, and leave it out of the answers.
+A brief page SHALL show a question that has an accepted record as decided, and leave it out of the answers.
 
 #### Scenario: Decided question
-- WHEN D2 has a record whose `brief` is `br-4c9e21a#D2`
+- WHEN D2 has an accepted record whose `brief` is `br-4c9e21a#D2`
 - THEN D2 shows "Decided:" with the record's title and link, its options can't be picked, `Answered: n of m` doesn't count it, and the answer block leaves it out
+
+#### Scenario: Proposed by an agent
+- WHEN D2's only record is proposed, from an agent's answer
+- THEN D2 stays open with "Proposed by an agent:" and the record's link, its options can be picked, and *m* includes it
 
 ### Requirement: Copy answers
 A brief page SHALL compile its answers into the block that [decision briefs](../decision-briefs/decision-briefs.md#answers) sets out, and put it on the clipboard.

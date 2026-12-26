@@ -42,7 +42,7 @@ The skill writes briefs in a docs worktree, as the decide skill writes records, 
 
 ## Publishing changes
 
-The skills that edit a tree, such as propose and record, publish each change the way the tree's [`changes` setting](../tree-format/tree-format.md#root-marker) names, and only once the engineer confirms it. The setting chooses the path the skills take, and the docs repo's branch rules decide what's allowed, so a team that wants every change reviewed also protects its default branch. Capture is the exception: it commits its records on a docs branch and leaves publishing to a person.
+The skills that edit a tree, such as propose and record, publish each change the way the tree's [`changes` setting](../tree-format/tree-format.md#root-marker) names, and only once the engineer confirms it. An [unattended run](#unattended-runs) publishes nothing. The setting chooses the path the skills take, and the docs repo's branch rules decide what's allowed, so a team that wants every change reviewed also protects its default branch. Capture is the exception: it commits its records on a docs branch and leaves publishing to a person.
 
 ### Requirement: Publish by the changes setting
 A skill that publishes a tree change SHALL open a pull request under `review` and `proposed`, and SHALL push to the docs repo's default branch with no pull request under `direct`.
@@ -73,6 +73,24 @@ Under `direct`, a skill MUST open a pull request when it can't push to the defau
 #### Scenario: Default branch moved
 - WHEN `changes` is `direct` and the default branch has moved since the skill's commit
 - THEN the skill rebases onto it once and pushes again, and opens a pull request if the rebase conflicts or the push is rejected again
+
+## Unattended runs
+
+A factory run has no person to confirm anything. When the run's instructions say it's unattended, every skill:
+
+- skips the confirm, edit or drop step, and drafts only what passes the significance test;
+- runs `decide` with `--unattended`, and writes nothing to the docs repo's default branch or to GitHub;
+- answers a brief only as [an agent may](../decision-briefs/decision-briefs.md#answered-by-an-agent);
+- lists every file it wrote in its final message, so the [factory host](../factory/factory.md#after-a-run) can find them.
+
+`AGENTS-snippet.md` carries the same rules for tools that don't load skills.
+
+### Requirement: Run unattended
+A skill in an unattended run SHALL NOT wait for confirmation, push, or write to GitHub.
+
+#### Scenario: Recording in a factory run
+- WHEN an unattended run makes a decision that passes the test
+- THEN `manifestdocs-decide` writes a proposed draft with `decide --unattended`, asks no one, and names the draft's path in its final message
 
 Skills follow the open SKILL.md format so other harnesses can load them. An `AGENTS.md` snippet covers tools without skill support.
 
