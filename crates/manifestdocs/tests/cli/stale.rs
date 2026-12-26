@@ -7,7 +7,7 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::support::{Fixture, GhIssue, node};
+use crate::support::{Fixture, GhIssue, Run, node};
 
 const CONFIG: &str = "name: demo\ngithub:\n  host: github.com\n  docs_repo: acme/docs\n";
 
@@ -594,26 +594,25 @@ exec '{real}' "$@"
     bin
 }
 
-/// A fetch while `stale` runs can move `origin/HEAD`, so the history it compares is the
-/// history of the commit whose tree it read.
-#[test]
-fn compares_the_history_of_the_commit_whose_tree_it_read() {
+/// Runs `stale` from another repo while a fetch moves `origin/main` from the docs' first
+/// commit to one on `LATER` that edits Search. `body` is the issue's, given the first commit.
+fn run_during_a_fetch(name: &str, body: impl Fn(&str) -> String, created_at: &str) -> Run {
     let mut files = files("docs/", "acme/docs#41", "");
     files.push((
         "web/.manifestdocs/config.yaml".into(),
         "tree: ../docs\n".into(),
     ));
-    let fixture = fixture("stale-fetch-between-reads", &files);
+    let fixture = fixture(name, &files);
     git(&fixture, "web", &["init", "-q"], FIRST);
     git(&fixture, "docs", &["init", "-q", "-b", "main"], FIRST);
     let first = publish(&fixture, "docs", FIRST);
     edit_search(&fixture, "docs/", "acme/docs#41");
     let later = commit(&fixture, "docs", LATER);
     fixture.gh_search("github.com", "acme/docs", &[]);
-    let body = planned_against(&first);
     let details = GhIssue {
         title: "Recipe search",
-        body: &body,
+        body: &body(&first),
+        created_at: Some(created_at),
         ..GhIssue::default()
     };
     issue(&fixture, 41, details);
@@ -624,8 +623,29 @@ fn compares_the_history_of_the_commit_whose_tree_it_read() {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(folders.into_iter().chain(std::env::split_paths(&path)));
     let path = path.unwrap().into_string().unwrap();
+    fixture.run_with("web", &["stale"], "", &[("PATH", &path)])
+}
 
-    let run = fixture.run_with("web", &["stale"], "", &[("PATH", &path)]);
+/// A fetch while `stale` runs can move `origin/HEAD`, so the history it compares is the
+/// history of the commit whose tree it read.
+#[test]
+fn compares_the_history_of_the_commit_whose_tree_it_read() {
+    let created_at = "2026-10-05T09:00:00Z";
+
+    let run = run_during_a_fetch("stale-fetch-between-reads", planned_against, created_at);
+
+    assert_eq!(run.stdout, "1 open issue: none stale\n", "{}", run.stderr);
+    assert_eq!(run.code, 0);
+}
+
+/// The commit at an issue's creation time comes from that history too. The one the fetch
+/// brings, also older than the issue, isn't in it.
+#[test]
+fn finds_the_creation_time_commit_in_the_history_of_the_commit_whose_tree_it_read() {
+    let no_spec_ref = |_: &str| "Plan the search.\n".to_owned();
+    let created_at = "2026-10-12T09:00:00Z";
+
+    let run = run_during_a_fetch("stale-fetch-before-created", no_spec_ref, created_at);
 
     assert_eq!(run.stdout, "1 open issue: none stale\n", "{}", run.stderr);
     assert_eq!(run.code, 0);

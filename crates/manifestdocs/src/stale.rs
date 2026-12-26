@@ -130,6 +130,7 @@ struct History {
     /// The version read, as messages name it: `HEAD` inside the docs clone.
     head_name: String,
     head: Commit,
+    /// The commit read, or, inside the docs clone, `None` until an issue needs it.
     default_branch: Option<Commit>,
     /// The default branch's commit before each issue creation time.
     before: BTreeMap<String, Option<Commit>>,
@@ -196,16 +197,22 @@ impl History {
         let shown = relative(&clone, cwd);
         has_full_history(docs, cwd, &shown)?;
         // The commit whose tree was read, rather than the ref again, which a fetch can move.
-        let (head_name, head) = match &docs.source {
-            DocsSource::Commit { reference, commit } => (reference.clone(), commit.clone()),
-            DocsSource::WorkingTree => ("HEAD".to_owned(), resolve(&clone, &shown, "HEAD")?),
+        // `stale` takes no `--ref`, so that commit is also the default branch's.
+        let (head_name, head, default_branch) = match &docs.source {
+            DocsSource::Commit { reference, commit } => {
+                (reference.clone(), commit.clone(), Some(commit.clone()))
+            }
+            DocsSource::WorkingTree => {
+                let head = resolve(&clone, &shown, "HEAD")?;
+                ("HEAD".to_owned(), head, None)
+            }
         };
         Ok(Self {
             clone,
             shown,
             head_name,
             head,
-            default_branch: None,
+            default_branch,
             before: BTreeMap::new(),
             baselines: BTreeMap::new(),
             listings: BTreeMap::new(),
@@ -213,7 +220,11 @@ impl History {
         })
     }
 
+    /// Resolves the default branch, unless the docs were read from its commit.
     fn read_default_branch(&mut self) -> Result<()> {
+        if self.default_branch.is_some() {
+            return Ok(());
+        }
         let branch = files::default_branch_of(&self.clone, &self.shown)?;
         self.default_branch = Some(resolve(&self.clone, &self.shown, &branch)?);
         Ok(())
