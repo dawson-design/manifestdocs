@@ -23,6 +23,8 @@ pub struct Snapshot {
     pub paths: BTreeSet<RepoPath>,
     /// Every Markdown file under the tree root, plus Markdown outside it that links point into.
     pub markdown: BTreeMap<RepoPath, String>,
+    /// The Markdown files under the tree root that aren't UTF-8, so aren't in `markdown`.
+    pub unreadable: BTreeSet<RepoPath>,
 }
 
 /// What a path names in a snapshot.
@@ -88,6 +90,7 @@ pub fn check(config: &TreeConfig, snapshot: &Snapshot) -> Report {
         .filter_map(|file| read_node(config, snapshot, file))
         .collect();
     let mut findings = layout_findings(config, &layout, &nodes);
+    findings.extend(not_utf8(snapshot));
     findings.extend(nodes.iter().flat_map(|node| node.findings.iter().cloned()));
     findings.extend(tree_findings(&nodes));
     findings.extend(oversized_nodes(config, snapshot, &nodes));
@@ -139,6 +142,7 @@ pub fn outside_anchor_targets(config: &TreeConfig, snapshot: &Snapshot) -> BTree
         })
         .filter(|path| path.as_str().ends_with(".md"))
         .filter(|path| snapshot.paths.contains(path) && !snapshot.markdown.contains_key(path))
+        .filter(|path| !snapshot.unreadable.contains(path))
         .collect()
 }
 
@@ -240,6 +244,19 @@ fn oversized_nodes(config: &TreeConfig, snapshot: &Snapshot, nodes: &[ParsedNode
                 line: None,
                 problem: Problem::NodeTooLarge { tokens, limit },
             })
+        })
+        .collect()
+}
+
+// One file saved as UTF-16 mustn't hide the findings in every other file.
+fn not_utf8(snapshot: &Snapshot) -> Vec<Finding> {
+    let unreadable = snapshot.unreadable.iter();
+    unreadable
+        .filter_map(|path| path.in_tree(&snapshot.tree_root))
+        .map(|file| Finding {
+            file,
+            line: None,
+            problem: Problem::NotUtf8,
         })
         .collect()
 }

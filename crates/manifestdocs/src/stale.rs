@@ -440,6 +440,7 @@ fn read_version(
         tree_root: tree_root.clone(),
         paths: blobs.keys().cloned().collect(),
         markdown: BTreeMap::new(),
+        unreadable: BTreeSet::new(),
     };
     let mut reader = git::Blobs::open(clone)?;
     for path in node_files_to_read(config, tree_root, &snapshot.paths) {

@@ -4,7 +4,9 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::Path;
+use std::string::FromUtf8Error;
 
 use anyhow::{Context, Result, anyhow, bail};
 use ignore::{DirEntry, WalkBuilder};
@@ -195,11 +197,12 @@ pub fn read_linked_docs(snapshot: &mut Snapshot, paths: &[RepoPath], docs: &Docs
     }
 }
 
-/// Lists the repo's files and reads the tree's Markdown.
+/// Lists the repo's files and reads the tree's Markdown. A file that isn't UTF-8 goes in
+/// `unreadable`, so `check` reports it and checks the rest.
 pub fn snapshot(docs: &Docs, config: &TreeConfig, cwd: &Path) -> Result<Snapshot> {
     let mut snapshot = listed(docs)?;
     let in_tree = markdown_to_read(config, &snapshot.tree_root, &snapshot.paths);
-    read_into(&mut snapshot, in_tree, docs, cwd)?;
+    read_or_mark_into(&mut snapshot, in_tree, docs, cwd)?;
     Ok(snapshot)
 }
 
@@ -219,6 +222,7 @@ fn listed(docs: &Docs) -> Result<Snapshot> {
         tree_root: tree_root(&docs.roots)?,
         paths,
         markdown: BTreeMap::new(),
+        unreadable: BTreeSet::new(),
     })
 }
 
@@ -257,16 +261,50 @@ fn read_into(
     cwd: &Path,
 ) -> Result<()> {
     for path in paths {
-        let text = docs.read(&path).with_context(|| {
-            let file = relative(&docs.roots.repo_root.join(path.as_str()), cwd);
-            match &docs.source {
-                DocsSource::WorkingTree => format!("can't read {file} as UTF-8 text"),
-                DocsSource::Commit { .. } => format!("can't read {file}{}", docs.at()),
-            }
-        })?;
+        let text = docs
+            .read(&path)
+            .with_context(|| cant_read(&path, docs, cwd))?;
         snapshot.markdown.insert(path, text);
     }
     Ok(())
+}
+
+/// Reads `paths` into `snapshot` as `read_into` does, except that a file that isn't UTF-8
+/// goes in `snapshot.unreadable`. Any other failure is still an error.
+fn read_or_mark_into(
+    snapshot: &mut Snapshot,
+    paths: impl IntoIterator<Item = RepoPath>,
+    docs: &Docs,
+    cwd: &Path,
+) -> Result<()> {
+    for path in paths {
+        match docs.read(&path) {
+            Ok(text) => {
+                snapshot.markdown.insert(path, text);
+            }
+            Err(error) if is_not_utf8(&error) => {
+                snapshot.unreadable.insert(path);
+            }
+            Err(error) => return Err(error.context(cant_read(&path, docs, cwd))),
+        }
+    }
+    Ok(())
+}
+
+/// Whether `error`, from `Docs::read`, means the file's bytes aren't UTF-8: a blob's decode
+/// error, or the I/O error that reading a file on disk as text gives.
+fn is_not_utf8(error: &anyhow::Error) -> bool {
+    let io = error.downcast_ref::<io::Error>();
+    error.is::<FromUtf8Error>() || io.is_some_and(|io| io.kind() == ErrorKind::InvalidData)
+}
+
+/// The error message for a file at `path` that can't be read.
+fn cant_read(path: &RepoPath, docs: &Docs, cwd: &Path) -> String {
+    let file = relative(&docs.roots.repo_root.join(path.as_str()), cwd);
+    match &docs.source {
+        DocsSource::WorkingTree => format!("can't read {file} as UTF-8 text"),
+        DocsSource::Commit { .. } => format!("can't read {file}{}", docs.at()),
+    }
 }
 
 // GitHub shows dotfiles and applies only the repo's own .gitignore files, so the walk does
