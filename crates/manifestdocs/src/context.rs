@@ -65,7 +65,7 @@ pub fn run(args: &Args) -> Result<ExitCode> {
         return Ok(ExitCode::from(1));
     }
     let issue = chain.as_ref();
-    let (assembled, version) = assemble(&docs, &tree, snapshot, entry, issue, args.budget, &cwd);
+    let (assembled, version) = assemble(&docs, &tree, snapshot, entry, issue, args.budget, &cwd)?;
     let text = match args.json {
         true => json::text("context", data(&assembled, &version))?,
         false => assembled.markdown,
@@ -99,7 +99,7 @@ fn issue_chain(tree: &Tree, issue: &IssueRef) -> Result<IssueChain> {
 }
 
 /// Reads the docs and decision records the context needs, then assembles it, with the version
-/// it was read from.
+/// it was read from. Fails when a file can't be read for a reason other than not being UTF-8.
 fn assemble(
     docs: &Docs,
     tree: &Tree,
@@ -108,14 +108,14 @@ fn assemble(
     issue: Option<&IssueChain>,
     budget: Option<u32>,
     cwd: &Path,
-) -> (Assembled, DocsVersion) {
+) -> Result<(Assembled, DocsVersion)> {
     let linked = docs_to_read(tree, &snapshot, entry);
-    files::read_linked_docs(&mut snapshot, &linked, docs);
+    files::read_linked_docs(&mut snapshot, &linked, docs, cwd)?;
     // Like linked docs, a record that isn't UTF-8 is skipped, and `check` reports it.
     let records = records_to_read(tree, &snapshot, entry);
-    files::read_linked_docs(&mut snapshot, &records, docs);
+    files::read_linked_docs(&mut snapshot, &records, docs, cwd)?;
     let predecessors = predecessors_to_read(tree, &snapshot, entry);
-    files::read_linked_docs(&mut snapshot, &predecessors, docs);
+    files::read_linked_docs(&mut snapshot, &predecessors, docs, cwd)?;
     let shown = |path: &RepoPath| relative(&docs.roots.repo_root.join(path.as_str()), cwd);
     let version = version(docs, &linked);
     let assembled = context(&Request {
@@ -127,7 +127,7 @@ fn assemble(
         budget: budget.and_then(Budget::new),
         shown: &shown,
     });
-    (assembled, version)
+    Ok((assembled, version))
 }
 
 fn write(text: &str, out: Option<&Path>, cwd: &Path) -> Result<()> {
@@ -155,14 +155,10 @@ fn version(docs: &Docs, linked: &[RepoPath]) -> DocsVersion {
             let files: Vec<PathBuf> = linked.iter().map(|doc| root.join(doc.as_str())).collect();
             git::version(&docs.roots.tree_root, &files)
         }
-        DocsSource::Commit {
-            reference,
-            commit,
-            date,
-        } => DocsVersion::Commit {
+        DocsSource::Commit { reference, commit } => DocsVersion::Commit {
             reference: reference.clone(),
-            commit: commit.clone(),
-            date: date.clone(),
+            commit: commit.short.clone(),
+            date: commit.date.clone(),
         },
     }
 }

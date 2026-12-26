@@ -154,6 +154,54 @@ fn links_an_issue_and_its_sub_issues_through_a_feature_line() {
     assert_eq!((issue.code, sub_issue.code), (0, 0), "{}", sub_issue.stderr);
 }
 
+/// #70, whose `feature:` line names Filters and whose parent GitHub can't return, and its
+/// sub-issue #71.
+fn presets_below_an_unreturned_parent(fixture: &Fixture) {
+    let presets = GhIssue {
+        title: "Filter presets",
+        body: "Save filters.\n\nfeature: fd-7c2e99\n",
+        parent: Some("acme/cookbook-docs#1"),
+        sub_issues: &["acme/cookbook-docs#71"],
+        ..GhIssue::default()
+    };
+    issue(fixture, 70, presets);
+    fixture.gh_field_error("github.com", "acme/cookbook-docs#70", "parent");
+    let name = GhIssue {
+        title: "Name a preset",
+        parent: Some("acme/cookbook-docs#70"),
+        ..GhIssue::default()
+    };
+    issue(fixture, 71, name);
+}
+
+/// A parent GitHub can't return ends the walk up, so the issue's own `feature:` line decides.
+#[test]
+fn links_an_issue_through_its_feature_line_when_github_cant_return_its_parent() {
+    let fixture = cookbook("context-issue-parent-error", "");
+    presets_below_an_unreturned_parent(&fixture);
+
+    let run = fixture.run_with_gh("", &["context", "acme/cookbook-docs#70"]);
+
+    let issue = "## Issue: Filter presets (open, 0 of 1 done)\n\nSave filters.\n\nfeature: fd-7c2e99\n\n\
+         ## Feature: Filters (fd-7c2e99, draft)\n";
+    assert!(run.stdout.contains(issue), "{}{}", run.stdout, run.stderr);
+    assert_eq!(run.code, 0);
+}
+
+#[test]
+fn links_a_sub_issue_through_a_parent_whose_own_parent_github_cant_return() {
+    let fixture = cookbook("context-issue-grandparent-error", "");
+    presets_below_an_unreturned_parent(&fixture);
+
+    let run = fixture.run_with_gh("", &["context", "acme/cookbook-docs#71"]);
+
+    let issue = "## Issue: Name a preset (open)\n\n\
+         ## Parent work\n\n- #70 Filter presets (open, 0 of 1 done)\n\n\
+         ## Feature: Filters (fd-7c2e99, draft)\n";
+    assert!(run.stdout.contains(issue), "{}{}", run.stdout, run.stderr);
+    assert_eq!(run.code, 0);
+}
+
 /// #58's `feature:` line is nearer #60 than Search's `work` listing of #41.
 #[test]
 fn links_an_issue_through_the_nearest_issue_above_it_that_names_a_node() {

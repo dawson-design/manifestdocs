@@ -65,6 +65,7 @@ struct Snapshot {
     tree_root: RepoPath,                   // "" when the tree is the repo root
     paths: BTreeSet<RepoPath>,             // every file in the repo that git doesn't ignore
     markdown: BTreeMap<RepoPath, String>,  // every .md under the tree, plus outside anchor targets
+    unreadable: BTreeSet<RepoPath>,        // the .md files under the tree that aren't UTF-8
 }
 
 // What `context` reads and assembles (M1)
@@ -91,7 +92,7 @@ enum LinkTarget {
 
 struct Finding { file: TreePath, line: Option<u32>, problem: Problem }   // file can be a folder
 enum Problem {
-    UnparsableFrontmatter(String), MissingField(Field), EmptyField(Field), UnquotedField(Field),
+    NotUtf8, UnparsableFrontmatter(String), MissingField(Field), EmptyField(Field), UnquotedField(Field),
     WrongType { field: Field, expected: &'static str },
     MalformedId(String), MalformedRepoRef(String), MalformedIssueRef(String),
     DuplicateId { also_in: TreePath }, UnknownStatus(String),
@@ -138,6 +139,7 @@ The types can't express these, so `check` does.
 - IDs are indexed from every node file whose `id` parses, even when another field is invalid, so one bad field doesn't cause a `ReplacementNotFound` for each node that names it. Links are checked in every body, even when its frontmatter fails.
 - `title` and `summary` are double-quoted. An unquoted `: ` breaks the YAML, an unquoted ` #` silently cuts the value short, and a bare `true` or `null` isn't text.
 - `check` validates links in supporting docs as well as in node bodies.
+- A Markdown file under the tree that isn't UTF-8, such as one saved as UTF-16, is a `NotUtf8` error on the file, and `check` checks the rest of the tree, with links to headings in that file left unchecked. When it's a node file, its ID isn't known either, so until it's saved as UTF-8 a `superseded_by`, a record's `node` or a `feature:` line that names it is also reported as not found, and a root node file also gives the `NoRootNode` warning. It's the same whether the tree is read from the working tree or a commit. Any other failure to read a file, such as a blob a partial clone lacks, still stops `check` with exit code 2.
 - A folder named `decisions` under a node is its records folder, never a node.
 - `NoRootNode` is reported on `manifestdocs.yaml` and names the expected root node file. `NestedTreeSkipped` is reported on the nested tree's folder.
 - Anchors must match a heading's GitHub slug exactly. Supersession cycles aren't detected.
@@ -194,15 +196,17 @@ struct ParsedRecord {
 ```rust
 enum DocsSource {
     WorkingTree,                       // inside the docs clone, or the tree is in the working repo
-    Commit { reference: String, commit: String, date: String },  // origin/HEAD, or the `--ref` given
+    Commit { reference: String, commit: Commit },  // origin/HEAD, or the `--ref` given
 }
+// Commit { id, short, date }: `reference` is resolved once, and every later read, such as
+// `stale`'s history, uses `id`, so a fetch while a command runs can't mix in another commit.
 // DocsVersion gains Commit { reference, commit, date } for the context header.
 ```
 
 - `check`, `tree` and `show` are authoring tools, so they read the docs clone's working tree wherever they run. `context`, `decisions`, `work` and `stale` feed agents: walking up to `manifestdocs.yaml` means the current folder is inside the docs clone, so they read the working tree, and reaching the tree through a pointer from another repo means they read the docs clone's `origin/HEAD`. `--ref <ref>` on any read command overrides the default, resolved in the docs clone.
 - An unset `origin/HEAD` is an error that prints `git -C <docs clone> remote set-head origin --auto`. A tree outside git always reads the working tree, and `--ref` there is an error.
 - A commit's snapshot lists paths with `git ls-tree -r -z` and reads Markdown with one `git cat-file --batch`, so the core still gets a `Snapshot` and stays free of I/O.
-- Every git command runs with `GIT_NO_LAZY_FETCH=1`, so a partial clone missing an object fails with a message that names the commit. `stale` is the exception: when it can't read a node's history or files, it lists that issue as not checked, naming the commits, and checks the rest. A `.git` that git can't run on, such as when `git` isn't installed or `safe.directory` refuses the clone, is an error, not a tree outside git.
+- Every git command runs with `GIT_NO_LAZY_FETCH=1`, so a partial clone missing an object fails with a message that names the commit. `stale` is the exception: when it can't read a node's history or files, it lists that issue as not checked, naming the commits, and checks the rest. Every git command also runs with `GIT_OPTIONAL_LOCKS=0`, so `git status` never takes the index lock that a commit in the same clone needs. A `.git` that git can't run on, such as when `git` isn't installed or `safe.directory` refuses the clone, is an error, not a tree outside git.
 
 ## GitHub (M3)
 
@@ -223,13 +227,13 @@ enum IssueState { Open, Closed }
 enum SubIssue { Issue(IssueRef), Unreadable(Unreadable) }  // GitHub can list a sub-issue it can't return
 enum Unreadable { NotFound, Failed(String), Unlisted { after: usize } }  // why `gh` couldn't read an issue, or the sub-issues past a repeated page cursor
 struct IssueLinks { feature: Option<NodeId>, spec_ref: Option<String> }  // from `feature:` and `spec-ref:` body lines
-enum GhError { Missing, Unauthenticated { host: Host }, Failed(String) }
+enum GhError { Missing, Unauthenticated { host: Host }, TimedOut, Failed(String) }
 
 // `work`, in the core
 struct IssueKey(String);                                   // an IssueRef compared without case
 type Fetched = BTreeMap<IssueKey, Result<Issue, Unreadable>>;
 type Parents = BTreeMap<IssueKey, Option<IssueRef>>;       // each parent's parent, up to the top
-type Takeovers<'a> = BTreeMap<IssueKey, &'a Entry>;        // issues deeper nodes list, and the node
+type Takeovers<'a> = BTreeMap<IssueKey, &'a Entry>;        // issues deeper nodes list, even with frontmatter errors if it's valid YAML, and the node
 struct WorkEntry<'a> {
     reference: Option<&'a IssueRef>,                       // `None` for a sub-issue GitHub couldn't return
     issue: Result<&'a Issue, &'a Unreadable>,
@@ -260,7 +264,8 @@ IssueCopiesSpec { issue: IssueRef, words: usize },        // warning, on the nod
 ```
 
 - `gh api graphql --hostname <github.host>` fetches issues in batches: one query per repo, with an alias for each issue, split into chunks when a repo has many. It reads each issue's parent, sub-issues and issue type when a command needs them. Sub-issues are read level by level until none are left.
-- An issue `gh` can't read, or every issue in a repo it can't read, is `Unreadable`, and doesn't stop the command: `work` marks it and exits 1. A failure of a whole query, such as a rate limit, is `GhError::Failed`, with `gh`'s own message when the answer has no GraphQL errors. `check`'s existence lookup differs on purpose: it doesn't need GitHub, so a repo it can't access skips that repo's work items with one `note:`.
-- `GhError` exits 2, except in `check`, which doesn't need GitHub: it prints a `note:` on stderr, skips the GitHub rules the error affects, and checks the rest. `Missing` says to install `gh`. `Unauthenticated` prints `gh auth login --hostname <host>`. Commands that don't need GitHub never call `gh`.
+- An issue `gh` can't read, or every issue in a repo it can't read, is `Unreadable`, and doesn't stop the command: `work` marks it and exits 1. An issue whose `subIssues` GitHub returns as `null` with an error at that path is `Unreadable` too. So is one whose `parent` it returns that way, but only for `work`, which shows the parents: `context` and `stale` keep the issue with no parent, so `context` ends its walk there. A `null` with no error means the issue has none. A failure of a whole query, such as a rate limit, is `GhError::Failed`, with `gh`'s own message when the answer has no GraphQL errors. `check`'s existence lookup differs on purpose: it doesn't need GitHub, so a repo it can't access skips that repo's work items with one `note:`.
+- `GhError` exits 2, except in `check`, which doesn't need GitHub: it prints a `note:` on stderr, skips the GitHub rules the error affects, and checks the rest. `Missing` says to install `gh`. `Unauthenticated` prints `gh auth login --hostname <host>`. `TimedOut` says that a `gh` request was still running after 2 minutes, so it was stopped. Commands that don't need GitHub never call `gh`.
+- The search for `feature:` lines reads its results page by page, oldest first. GitHub search returns at most 1,000 results, so when a search counts more than it read, another search adds `created:>=` with the last result's creation time, and an issue found twice is kept once. A search that gets no further than a creation time it already searched from is `GhError::Failed`.
 - `IssueLinks` is parsed in the core from the body text. A line counts only when it starts with `feature:` or `spec-ref:`, outside code blocks.
-- Tests put a fake `gh` script first on `PATH`. It answers each request from JSON files in the fixture: issue lookups are keyed by issue reference, and searches by repo and page cursor. It fails on any request it has no file for, so a test can't reach GitHub.
+- Tests put a fake `gh` script first on `PATH`. It answers each request from JSON files in the fixture: issue lookups are keyed by issue reference, and searches by repo, creation time and page cursor. It fails on any request it has no file for, so a test can't reach GitHub.

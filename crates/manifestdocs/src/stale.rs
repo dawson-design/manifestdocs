@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use anyhow::{Context as _, Result, anyhow, bail};
 use manifestdocs_core::check::Snapshot;
 use manifestdocs_core::config::TreeConfig;
+use manifestdocs_core::finding::Finding;
 use manifestdocs_core::paths::{RepoPath, TreePath};
 use manifestdocs_core::refs::{Host, IssueRef};
 use manifestdocs_core::stale::{
@@ -18,7 +19,7 @@ use manifestdocs_core::stale::{
     only_work_changed, watched,
 };
 use manifestdocs_core::tree::{Entry, Tree, node_files_to_read, read_tree};
-use manifestdocs_core::work::{Issue, IssueBody, Takeovers, Unreadable, work_links};
+use manifestdocs_core::work::{Issue, IssueBody, IssueKey, Takeovers, Unreadable, work_links};
 use serde::Serialize;
 
 use crate::files::{self, ByDefault, Docs, DocsSource};
@@ -26,7 +27,7 @@ use crate::gh;
 use crate::git::{self, Commit, FileChange, Lines, PathSet};
 use crate::json;
 use crate::locate::locate;
-use crate::report::{plural, relative, write_stdout};
+use crate::report::{plural, printable, relative, write_stdout};
 use crate::work::reason;
 
 /// Reads the docs as `work` does: the default branch from another repo, and the checked-out
@@ -40,10 +41,10 @@ pub fn run(json: bool) -> Result<ExitCode> {
     };
     let mut history = History::open(&docs, &cwd)?;
     let named = search(&github.host, &tree.config, &snapshot)?;
-    let to_read = issues_to_read(&tree, &named);
+    let to_read = issues_to_read(&tree, &snapshot, &named);
     let fields = gh::Fields::WithText;
     let fetched = gh::fetch_hierarchy(&github.host, &to_read, &Takeovers::new(), fields)?;
-    let linked = linked_issues(&tree, &fetched, &named);
+    let linked = linked_issues(&tree, &snapshot, &fetched, &named);
     if linked.iter().any(needs_default_branch) {
         history.read_default_branch()?;
     }
@@ -69,25 +70,21 @@ fn search(host: &Host, config: &TreeConfig, snapshot: &Snapshot) -> Result<Vec<I
     };
     let mut named = Vec::new();
     for repo in &links.searched_repos {
-        let found = gh::search_issues(host, repo)?;
-        if found.total > found.read {
-            eprintln!(
-                "note: the search of `{repo}` for `feature:` lines stopped at {} of {} issues, since GitHub search returns at most 1,000",
-                found.read, found.total
-            );
-        }
-        named.extend(found.issues);
+        named.extend(gh::search_issues(host, repo)?);
     }
     Ok(named)
 }
 
+/// Whether the issue is compared with the docs at its creation time. An issue whose node has
+/// frontmatter errors is never compared.
 fn needs_default_branch(linked: &Linked) -> bool {
     matches!(
         linked,
         Linked::Open {
+            node,
             baseline: Baseline::Created(_),
             ..
-        }
+        } if node.node.is_ok()
     )
 }
 
@@ -136,6 +133,7 @@ struct History {
     /// The version read, as messages name it: `HEAD` inside the docs clone.
     head_name: String,
     head: Commit,
+    /// The commit read, or, inside the docs clone, `None` until an issue needs it.
     default_branch: Option<Commit>,
     /// The default branch's commit before each issue creation time.
     before: BTreeMap<String, Option<Commit>>,
@@ -179,6 +177,10 @@ impl Outcome<'_> {
     fn is_reported(&self) -> bool {
         !matches!(self, Self::Current)
     }
+
+    fn is_compared(&self) -> bool {
+        matches!(self, Self::Current | Self::Stale(_))
+    }
 }
 
 /// The node's latest change after the version an issue was planned against, `since`, which
@@ -197,17 +199,23 @@ impl History {
         let clone = docs.roots.repo_root.clone();
         let shown = relative(&clone, cwd);
         has_full_history(docs, cwd, &shown)?;
-        let head_name = match &docs.source {
-            DocsSource::Commit { reference, .. } => reference.clone(),
-            DocsSource::WorkingTree => "HEAD".to_owned(),
+        // The commit whose tree was read, rather than the ref again, which a fetch can move.
+        // `stale` takes no `--ref`, so that commit is also the default branch's.
+        let (head_name, head, default_branch) = match &docs.source {
+            DocsSource::Commit { reference, commit } => {
+                (reference.clone(), commit.clone(), Some(commit.clone()))
+            }
+            DocsSource::WorkingTree => {
+                let head = resolve(&clone, &shown, "HEAD")?;
+                ("HEAD".to_owned(), head, None)
+            }
         };
-        let head = resolve(&clone, &shown, &head_name)?;
         Ok(Self {
             clone,
             shown,
             head_name,
             head,
-            default_branch: None,
+            default_branch,
             before: BTreeMap::new(),
             baselines: BTreeMap::new(),
             listings: BTreeMap::new(),
@@ -215,7 +223,11 @@ impl History {
         })
     }
 
+    /// Resolves the default branch, unless the docs were read from its commit.
     fn read_default_branch(&mut self) -> Result<()> {
+        if self.default_branch.is_some() {
+            return Ok(());
+        }
         let branch = files::default_branch_of(&self.clone, &self.shown)?;
         self.default_branch = Some(resolve(&self.clone, &self.shown, &branch)?);
         Ok(())
@@ -240,7 +252,7 @@ impl History {
                 why,
             } => Checked {
                 node,
-                reference: *reference,
+                reference: reference.as_ref(),
                 issue: None,
                 outcome: Outcome::Unread(why),
             },
@@ -263,6 +275,9 @@ impl History {
         node: &Entry,
         baseline: &'a Baseline,
     ) -> Result<Outcome<'a>> {
+        if let Err(errors) = &node.node {
+            return Ok(Outcome::NotChecked(node_errors(errors)));
+        }
         let since = match self.since(baseline)? {
             Ok(since) => since,
             Err(why) => return Ok(Outcome::NotChecked(why)),
@@ -280,12 +295,27 @@ impl History {
     }
 
     /// The commit an issue was planned against, `None` when no docs commit is older than the
-    /// issue, or why its `spec-ref` can't be used.
+    /// issue, or why that commit can't be used.
     fn since(&mut self, baseline: &Baseline) -> Result<Result<Option<Commit>, String>> {
         match baseline {
             Baseline::SpecRef(spec_ref) => Ok(self.spec_ref(spec_ref)?.map(Some)),
-            Baseline::Created(time) => Ok(Ok(self.before(time)?)),
+            Baseline::Created(time) => self.created(time),
         }
+    }
+
+    /// Inside the docs clone, the default branch's commit before `time` can be outside the
+    /// history of `HEAD`, when the branch checked out is behind it or has diverged, so it
+    /// isn't used, as a `spec-ref` there isn't.
+    fn created(&mut self, time: &str) -> Result<Result<Option<Commit>, String>> {
+        let Some(commit) = self.before(time)? else {
+            return Ok(Ok(None));
+        };
+        if git::is_ancestor(&self.clone, &commit.id, &self.head.id)? {
+            return Ok(Ok(Some(commit)));
+        }
+        let (short, head) = (&commit.short, &self.head_name);
+        let why = format!("its creation-time commit `{short}` isn't in the history of `{head}`");
+        Ok(Err(why))
     }
 
     /// A `spec-ref` outside the history read, such as on a branch that was squash-merged or
@@ -405,14 +435,39 @@ impl History {
         Ok(&self.listings[id])
     }
 
+    /// A change that a later commit reverted leaves no file different from the baseline, and
+    /// a change to a text file's mode alone leaves one with no lines added or removed.
     fn diff(&self, since: Option<&Commit>, paths: &PathSet) -> Result<Compared> {
         let base = since.map(|since| since.id.as_str());
         let Some(latest) = git::latest_change(&self.clone, base, &self.head.id, paths)? else {
             return Ok(Compared::Current);
         };
-        let files = git::diff_summary(&self.clone, base, &latest.id, paths)?;
+        let mut files = git::diff_summary(&self.clone, base, &latest.id, paths)?;
+        let no_lines = Lines::Text {
+            added: 0,
+            removed: 0,
+        };
+        files.retain(|file| file.lines != no_lines);
+        if files.is_empty() {
+            return Ok(Compared::Current);
+        }
         Ok(Compared::Changed { latest, files })
     }
+}
+
+/// Why an issue of a node with frontmatter errors isn't compared, as `work` and `context`
+/// stop at such a node: its errors, in line order.
+fn node_errors(errors: &[Finding]) -> String {
+    let mut errors: Vec<&Finding> = errors.iter().collect();
+    errors.sort_by_key(|finding| finding.line);
+    let errors: Vec<String> = errors
+        .iter()
+        .map(|finding| match finding.line {
+            Some(line) => format!("line {line}: {}", finding.problem),
+            None => finding.problem.to_string(),
+        })
+        .collect();
+    format!("its node's frontmatter has errors: {}", errors.join("; "))
 }
 
 /// Fails when the tree isn't in git, or its clone, which `shown` names, is shallow.
@@ -447,6 +502,7 @@ fn read_version(
         tree_root: tree_root.clone(),
         paths: blobs.keys().cloned().collect(),
         markdown: BTreeMap::new(),
+        unreadable: BTreeSet::new(),
     };
     let mut reader = git::Blobs::open(clone)?;
     for path in node_files_to_read(config, tree_root, &snapshot.paths) {
@@ -477,9 +533,9 @@ fn push_block(item: &Checked, context: &Context, out: &mut String) {
     let reference = item
         .reference
         .map_or("unknown sub-issue".into(), ToString::to_string);
-    let title = item
-        .issue
-        .map_or(String::new(), |issue| format!(" {}", issue.title));
+    let title = item.issue.map_or(String::new(), |issue| {
+        format!(" {}", printable(&issue.title))
+    });
     let heading = context.tree.heading(item.node);
     let _ = writeln!(out, "{reference}{title}");
     let _ = writeln!(out, "  {heading}  {}", context.node_file(item.node));
@@ -518,14 +574,15 @@ fn push_change(change: &Change, context: &Context, out: &mut String) {
     }
 }
 
-/// Such as `3 open issues: 1 stale, 1 not checked`.
+/// Such as `3 open issues: 1 stale, 1 not checked`, where the open issues are the ones
+/// compared, as in the JSON output.
 fn summary(checked: &[Checked]) -> String {
-    let open = checked.iter().filter(|item| item.issue.is_some()).count();
+    let open = count_issues(checked, Outcome::is_compared);
     let count = |stale: bool| {
-        let reported = checked.iter().filter(|item| item.outcome.is_reported());
-        let stale_or_not =
-            reported.filter(|item| matches!(item.outcome, Outcome::Stale(_)) == stale);
-        stale_or_not.count()
+        let stale_or_not = |outcome: &Outcome| {
+            outcome.is_reported() && matches!(outcome, Outcome::Stale(_)) == stale
+        };
+        count_issues(checked, stale_or_not)
     };
     let mut parts = vec![match count(true) {
         0 => "none stale".to_owned(),
@@ -535,6 +592,18 @@ fn summary(checked: &[Checked]) -> String {
         parts.push(format!("{not_checked} not checked"));
     }
     format!("{}: {}\n", plural(open, "open issue"), parts.join(", "))
+}
+
+/// The issues whose outcome `keep` accepts, each counted once however many nodes it's
+/// linked to. A sub-issue GitHub listed but couldn't return has no reference, so each counts.
+fn count_issues<'a>(checked: &[Checked<'a>], keep: impl Fn(&Outcome<'a>) -> bool) -> usize {
+    let mut seen = BTreeSet::new();
+    let kept = checked.iter().filter(|item| keep(&item.outcome));
+    kept.filter(|item| {
+        let first = |reference| seen.insert(IssueKey::from(reference));
+        item.reference.is_none_or(first)
+    })
+    .count()
 }
 
 #[derive(Serialize)]
@@ -584,7 +653,7 @@ struct NotChecked<'a> {
 
 fn data<'a>(checked: &'a [Checked<'a>], context: &Context) -> StaleData<'a> {
     let mut data = StaleData {
-        open: checked.iter().filter(|item| item.issue.is_some()).count(),
+        open: count_issues(checked, Outcome::is_compared),
         stale: Vec::new(),
         not_checked: Vec::new(),
     };

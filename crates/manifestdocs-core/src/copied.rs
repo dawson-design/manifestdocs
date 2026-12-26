@@ -1,6 +1,6 @@
 //! `check`'s optional rule for issues that copy their node's text instead of linking to it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pulldown_cmark::{Event, Parser};
 
@@ -81,6 +81,7 @@ fn linked<'a>(
 /// any apostrophes inside it, compared without case.
 pub fn longest_shared_run(issue: &str, spec: &str) -> usize {
     let (issue, spec) = (words(issue), words(spec));
+    let (issue, spec) = numbered(&issue, &spec);
     // `run[j + 1]`: the shared run ending at the current issue word and `spec[j]`. Going
     // down through `j` leaves `run[j]` holding the previous issue word's value.
     let mut run = vec![0; spec.len() + 1];
@@ -92,6 +93,19 @@ pub fn longest_shared_run(issue: &str, spec: &str) -> usize {
         }
     }
     longest
+}
+
+// The loop compares every issue word with every spec word, so each word becomes a number,
+// the same in both texts, and the loop compares numbers rather than strings.
+fn numbered<'a>(issue: &'a [String], spec: &'a [String]) -> (Vec<usize>, Vec<usize>) {
+    let mut numbers: BTreeMap<&'a str, usize> = BTreeMap::new();
+    let mut number = |word: &'a String| {
+        let next = numbers.len();
+        *numbers.entry(word.as_str()).or_insert(next)
+    };
+    let issue = issue.iter().map(&mut number).collect();
+    let spec = spec.iter().map(&mut number).collect();
+    (issue, spec)
 }
 
 fn words(markdown: &str) -> Vec<String> {

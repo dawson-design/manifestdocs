@@ -8,6 +8,7 @@ mod git;
 mod init;
 mod json;
 mod locate;
+mod process;
 mod report;
 mod show;
 mod stale;

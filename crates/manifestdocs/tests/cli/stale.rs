@@ -1,11 +1,13 @@
 //! `manifestdocs stale`.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
 use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::support::{Fixture, GhIssue, node};
+use crate::support::{Fixture, GhIssue, Run, node};
 
 const CONFIG: &str = "name: demo\ngithub:\n  host: github.com\n  docs_repo: acme/docs\n";
 
@@ -362,6 +364,50 @@ fn checks_sub_issues_and_issues_that_name_the_node_in_a_feature_line() {
     assert_eq!(run.code, 1);
 }
 
+/// `stale` doesn't use an issue's parent, so an issue whose parent GitHub can't return is
+/// compared, and so are its sub-issues.
+#[test]
+fn compares_an_issue_whose_parent_github_cant_return_and_its_sub_issues() {
+    let (fixture, first) = docs("stale-parent-error", "acme/docs#41", "");
+    edit_search(&fixture, "", "acme/docs#41");
+    let later = publish(&fixture, "", LATER);
+    let current = planned_against(&later);
+    let search = GhIssue {
+        title: "Recipe search",
+        body: &current,
+        parent: Some("acme/docs#1"),
+        sub_issues: &["acme/docs#58"],
+        ..GhIssue::default()
+    };
+    issue(&fixture, 41, search);
+    fixture.gh_field_error("github.com", "acme/docs#41", "parent");
+    let old = planned_against(&first);
+    let filters = GhIssue {
+        title: "Search filters",
+        body: &old,
+        parent: Some("acme/docs#41"),
+        ..GhIssue::default()
+    };
+    issue(&fixture, 58, filters);
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    assert_eq!(
+        run.stdout,
+        format!(
+            "acme/docs#58 Search filters\n  \
+             Search (fd-000002, draft)  search/search.md\n  \
+             changed in {} (2026-10-10) after its spec-ref {} (2026-10-01)\n    \
+             search/search.md (+1 -0)\n\
+             \n\
+             2 open issues: 1 stale\n",
+            short(&fixture, "", &later),
+            short(&fixture, "", &first)
+        )
+    );
+    assert_eq!(run.code, 1);
+}
+
 #[test]
 fn applies_a_sub_issue_that_a_deeper_node_lists_to_that_node() {
     let (fixture, first) = docs("stale-deeper", "acme/docs#41", "acme/docs#58");
@@ -396,6 +442,58 @@ fn applies_a_sub_issue_that_a_deeper_node_lists_to_that_node() {
     assert_eq!(run.code, 0);
 }
 
+/// Filters' `title` isn't quoted. It still takes the sub-issue it lists from Search, whose
+/// files leave out its folder, and lists its issues with its errors.
+#[test]
+fn lists_the_issues_of_a_deeper_node_with_frontmatter_errors_as_not_checked() {
+    let broken = "---\nid: fd-000003\ntitle: Filters\nstatus: draft\nsummary: \"S.\"\nwork: [acme/docs#58, acme/docs#70]\n---\n";
+    let mut files = files("", "acme/docs#41", "");
+    files.retain(|(path, _)| path != "search/filters/filters.md");
+    files.push(("search/filters/filters.md".to_owned(), broken.to_owned()));
+    let (fixture, first) = docs_with("stale-deeper-broken", &files);
+    edit_search(&fixture, "", "acme/docs#41");
+    let later = publish(&fixture, "", LATER);
+    let current = planned_against(&later);
+    let old = planned_against(&first);
+    let details = |title, body, sub_issues, parent| GhIssue {
+        title,
+        body,
+        sub_issues,
+        parent,
+        ..GhIssue::default()
+    };
+    issue(
+        &fixture,
+        41,
+        details("Recipe search", &current, &["acme/docs#58"], None),
+    );
+    issue(
+        &fixture,
+        58,
+        details("Search filters", &old, &[], Some("acme/docs#41")),
+    );
+    issue(&fixture, 70, details("Filter chips", &old, &[], None));
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    let block = |issue: &str| {
+        format!(
+            "{issue}\n  \
+             filters (fd-000003, has problems)  search/filters/filters.md\n  \
+             can't check it: its node's frontmatter has errors: line 3: `title` must be double-quoted\n"
+        )
+    };
+    assert_eq!(
+        run.stdout,
+        format!(
+            "{}\n{}\n1 open issue: none stale, 2 not checked\n",
+            block("acme/docs#58 Search filters"),
+            block("acme/docs#70 Filter chips")
+        )
+    );
+    assert_eq!(run.code, 1);
+}
+
 #[test]
 fn reports_a_spec_ref_that_isnt_a_commit_in_the_docs_clone() {
     let (fixture, _) = docs("stale-bad-ref", "acme/docs#41", "");
@@ -417,7 +515,7 @@ fn reports_a_spec_ref_that_isnt_a_commit_in_the_docs_clone() {
          Search (fd-000002, draft)  search/search.md\n  \
          can't check it: its spec-ref `0000000` isn't a commit in the docs clone\n\
          \n\
-         1 open issue: none stale, 1 not checked\n"
+         0 open issues: none stale, 1 not checked\n"
     );
     assert_eq!(run.code, 1);
 }
@@ -438,6 +536,33 @@ fn marks_a_linked_issue_gh_cant_read() {
          0 open issues: none stale, 1 not checked\n"
     );
     assert_eq!(run.code, 1);
+}
+
+#[test]
+fn prints_control_characters_in_a_title_from_github_as_replacement_characters() {
+    let (fixture, _) = docs("stale-control-title", "acme/docs#41", "");
+    // An escape sequence in a title could set the terminal's title or clear the screen.
+    let title = "Recipe\u{1b}]0;owned\u{7} search\u{1b}[2J\u{9b}31m";
+    let details = GhIssue {
+        title,
+        body: "spec-ref: 0000000\n",
+        ..GhIssue::default()
+    };
+    issue(&fixture, 41, details);
+
+    let text = fixture.run_with_gh("", &["stale"]);
+    let json = fixture.run_with_gh("", &["stale", "--json"]);
+
+    assert_eq!(
+        text.stdout,
+        "acme/docs#41 Recipe\u{fffd}]0;owned\u{fffd} search\u{fffd}[2J\u{fffd}31m\n  \
+         Search (fd-000002, draft)  search/search.md\n  \
+         can't check it: its spec-ref `0000000` isn't a commit in the docs clone\n\
+         \n\
+         0 open issues: none stale, 1 not checked\n"
+    );
+    let json: Value = serde_json::from_str(&json.stdout).expect("JSON output");
+    assert_eq!(json["data"]["not_checked"][0]["title"], title);
 }
 
 /// From another repo, `stale` reads the docs clone's `origin/HEAD`, as `work` does, so a
@@ -482,6 +607,94 @@ fn reads_the_default_branch_from_another_repo() {
     assert_eq!(from_docs.code, 1);
 }
 
+/// A folder holding a `git` that runs the real one, but that first moves `origin/main` in the
+/// repo in `folder` to `commit` when asked to resolve an `origin/` ref a second time, as a
+/// fetch between the two would.
+fn git_that_fetches(fixture: &Fixture, folder: &str, commit: &str) -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let real = std::env::split_paths(&path)
+        .map(|folder| folder.join("git"))
+        .find(|git| git.is_file())
+        .expect("git is on PATH");
+    let bin = fixture.path(".git/fetching-git");
+    let script = format!(
+        r#"#!/bin/sh
+case "$*" in
+  *'origin/'*'^{{commit}}'*)
+    if [ -e '{bin}/resolved' ]; then
+      '{real}' -C '{repo}' update-ref refs/remotes/origin/main {commit}
+    fi
+    touch '{bin}/resolved' ;;
+esac
+exec '{real}' "$@"
+"#,
+        bin = bin.display(),
+        real = real.display(),
+        repo = fixture.path(folder).display(),
+    );
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("git"), script).unwrap();
+    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+/// Runs `stale` from another repo while a fetch moves `origin/main` from the docs' first
+/// commit to one on `LATER` that edits Search. `body` is the issue's, given the first commit.
+fn run_during_a_fetch(name: &str, body: impl Fn(&str) -> String, created_at: &str) -> Run {
+    let mut files = files("docs/", "acme/docs#41", "");
+    files.push((
+        "web/.manifestdocs/config.yaml".into(),
+        "tree: ../docs\n".into(),
+    ));
+    let fixture = fixture(name, &files);
+    git(&fixture, "web", &["init", "-q"], FIRST);
+    git(&fixture, "docs", &["init", "-q", "-b", "main"], FIRST);
+    let first = publish(&fixture, "docs", FIRST);
+    edit_search(&fixture, "docs/", "acme/docs#41");
+    let later = commit(&fixture, "docs", LATER);
+    fixture.gh_search("github.com", "acme/docs", &[]);
+    let details = GhIssue {
+        title: "Recipe search",
+        body: &body(&first),
+        created_at: Some(created_at),
+        ..GhIssue::default()
+    };
+    issue(&fixture, 41, details);
+    let folders = [
+        git_that_fetches(&fixture, "docs", &later),
+        fixture.gh_folder(),
+    ];
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(folders.into_iter().chain(std::env::split_paths(&path)));
+    let path = path.unwrap().into_string().unwrap();
+    fixture.run_with("web", &["stale"], "", &[("PATH", &path)])
+}
+
+/// A fetch while `stale` runs can move `origin/HEAD`, so the history it compares is the
+/// history of the commit whose tree it read.
+#[test]
+fn compares_the_history_of_the_commit_whose_tree_it_read() {
+    let created_at = "2026-10-05T09:00:00Z";
+
+    let run = run_during_a_fetch("stale-fetch-between-reads", planned_against, created_at);
+
+    assert_eq!(run.stdout, "1 open issue: none stale\n", "{}", run.stderr);
+    assert_eq!(run.code, 0);
+}
+
+/// The commit at an issue's creation time comes from that history too. The one the fetch
+/// brings, also older than the issue, isn't in it.
+#[test]
+fn finds_the_creation_time_commit_in_the_history_of_the_commit_whose_tree_it_read() {
+    let no_spec_ref = |_: &str| "Plan the search.\n".to_owned();
+    let created_at = "2026-10-12T09:00:00Z";
+
+    let run = run_during_a_fetch("stale-fetch-before-created", no_spec_ref, created_at);
+
+    assert_eq!(run.stdout, "1 open issue: none stale\n", "{}", run.stderr);
+    assert_eq!(run.code, 0);
+}
+
 #[test]
 fn fails_when_an_issue_needs_the_default_branch_and_origin_head_is_unset() {
     let (fixture, _) = docs("stale-no-origin-head", "acme/docs#41", "");
@@ -507,19 +720,125 @@ fn fails_when_an_issue_needs_the_default_branch_and_origin_head_is_unset() {
     assert_eq!(run.code, 2);
 }
 
+/// An issue of a node with frontmatter errors is never compared, so its creation time doesn't
+/// need the default branch, and the other issues are still checked.
 #[test]
-fn notes_a_search_for_feature_lines_that_stopped_at_githubs_limit() {
-    let (fixture, _) = docs("stale-search-limit", "", "");
-    fixture.gh_search_page("github.com", "acme/docs", None, &[], None, 1200);
+fn needs_no_default_branch_for_an_issue_of_a_node_with_frontmatter_errors() {
+    let broken = "---\nid: fd-000003\ntitle: Filters\nstatus: draft\nsummary: \"S.\"\nwork: [acme/docs#58]\n---\n";
+    let mut files = files("", "acme/docs#41", "");
+    files.retain(|(path, _)| path != "search/filters/filters.md");
+    files.push(("search/filters/filters.md".to_owned(), broken.to_owned()));
+    let (fixture, first) = docs_with("stale-broken-no-origin-head", &files);
+    let unset = ["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"];
+    git(&fixture, "", &unset, FIRST);
+    planned_issue(&fixture, &first);
+    let details = GhIssue {
+        title: "Search filters",
+        ..GhIssue::default()
+    };
+    issue(&fixture, 58, details);
 
     let run = fixture.run_with_gh("", &["stale"]);
 
     assert_eq!(
-        run.stderr,
-        "note: the search of `acme/docs` for `feature:` lines stopped at 0 of 1200 issues, \
-         since GitHub search returns at most 1,000\n"
+        run.stdout,
+        "acme/docs#58 Search filters\n  \
+         filters (fd-000003, has problems)  search/filters/filters.md\n  \
+         can't check it: its node's frontmatter has errors: line 3: `title` must be double-quoted\n\
+         \n\
+         1 open issue: none stale, 1 not checked\n",
+        "{}",
+        run.stderr
     );
-    assert_eq!(run.stdout, "0 open issues: none stale\n");
+    assert_eq!(run.code, 1);
+}
+
+/// When each issue was created, for searches that read past GitHub's limit.
+const DAY_1: &str = "2026-10-01T09:30:00Z";
+const DAY_2: &str = "2026-10-02T09:30:00Z";
+const DAY_3: &str = "2026-10-03T09:30:00Z";
+
+#[test]
+fn compares_the_issues_a_search_finds_past_githubs_limit() {
+    let (fixture, first) = docs("stale-search-windows", "", "");
+    edit_search(&fixture, "", "");
+    let later = publish(&fixture, "", LATER);
+    let named = format!("feature: fd-000002\n{}", planned_against(&first));
+    let named = named.as_str();
+    // GitHub stops at its limit, here 2 of 3, so a search from #71's creation reads the rest.
+    let found = [(70, named, DAY_1), (71, named, DAY_2)];
+    fixture.gh_search_window("github.com", "acme/docs", None, &found, 3);
+    let rest = [(71, named, DAY_2), (72, named, DAY_3)];
+    fixture.gh_search_window("github.com", "acme/docs", Some(DAY_2), &rest, 2);
+    for (number, title) in [
+        (70, "Search speed"),
+        (71, "Search ranking"),
+        (72, "Search typos"),
+    ] {
+        let details = GhIssue {
+            title,
+            body: named,
+            ..GhIssue::default()
+        };
+        issue(&fixture, number, details);
+    }
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    let block = |issue: &str| {
+        format!(
+            "{issue}\n  \
+             Search (fd-000002, draft)  search/search.md\n  \
+             changed in {} (2026-10-10) after its spec-ref {} (2026-10-01)\n    \
+             search/search.md (+1 -0)\n",
+            short(&fixture, "", &later),
+            short(&fixture, "", &first)
+        )
+    };
+    assert_eq!(
+        run.stdout,
+        format!(
+            "{}\n{}\n{}\n3 open issues: 3 stale\n",
+            block("acme/docs#70 Search speed"),
+            block("acme/docs#71 Search ranking"),
+            block("acme/docs#72 Search typos")
+        )
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.code, 1);
+    let searches: Vec<String> = fixture
+        .gh_calls()
+        .iter()
+        .filter_map(|call| call.split_once(" -f q=").map(|(_, q)| q.to_owned()))
+        .collect();
+    assert_eq!(
+        searches,
+        [
+            "repo:acme/docs is:issue in:body \"feature: fd-\" sort:created-asc",
+            "repo:acme/docs is:issue in:body \"feature: fd-\" created:>=2026-10-02T09:30:00Z sort:created-asc",
+        ]
+    );
+}
+
+#[test]
+fn fails_when_a_search_past_githubs_limit_gets_no_further() {
+    let (fixture, _) = docs("stale-search-stuck", "", "");
+    let named = "feature: fd-000002\n";
+    let found = [(70, named, DAY_1), (71, named, DAY_2)];
+    fixture.gh_search_window("github.com", "acme/docs", None, &found, 3);
+    // A second search from #71's creation that again stops at #71 would repeat forever.
+    let stuck = [(71, named, DAY_2)];
+    fixture.gh_search_window("github.com", "acme/docs", Some(DAY_2), &stuck, 2);
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    assert_eq!(run.stdout, "");
+    assert_eq!(
+        run.stderr,
+        "error: `gh` failed: GitHub search stopped at 1 of 2 issues created at or after \
+         `2026-10-02T09:30:00Z`, with no new creation time to search from\n"
+    );
+    assert_eq!(run.code, 2);
 }
 
 #[test]
@@ -576,7 +895,8 @@ fn prints_stale_and_unchecked_issues_as_json() {
             "schema": 1,
             "command": "stale",
             "data": {
-                "open": 2,
+                // Only the issue compared: the other's spec-ref isn't a commit.
+                "open": 1,
                 "stale": [{
                     "issue": "acme/docs#41",
                     "title": "Recipe search",
@@ -599,6 +919,33 @@ fn prints_stale_and_unchecked_issues_as_json() {
         })
     );
     assert_eq!(run.code, 1);
+}
+
+/// An issue linked to two nodes is compared, and listed, for each, and counted once.
+#[test]
+fn counts_an_issue_linked_to_two_nodes_once() {
+    let work = "acme/docs#41, acme/docs#42";
+    let (fixture, first) = docs("stale-two-nodes", work, work);
+    edit_search(&fixture, "", work);
+    let filters = format!("{}More.\n", feature("fd-000003", "Filters", work));
+    fs::write(fixture.path("search/filters/filters.md"), filters).unwrap();
+    publish(&fixture, "", LATER);
+    planned_issue(&fixture, &first);
+    fixture.gh_unreadable_issue("github.com", "acme/docs#42");
+
+    let run = fixture.run_with_gh("", &["stale"]);
+    let json = fixture.run_with_gh("", &["stale", "--json"]);
+
+    assert!(
+        run.stdout
+            .ends_with("\n1 open issue: 1 stale, 1 not checked\n"),
+        "{}",
+        run.stdout
+    );
+    let data = &serde_json::from_str::<Value>(&json.stdout).expect("JSON output")["data"];
+    assert_eq!(data["open"], 1);
+    let listed = |list: &str| data[list].as_array().map(Vec::len);
+    assert_eq!((listed("stale"), listed("not_checked")), (Some(2), Some(2)));
 }
 
 /// Has the fake `gh` know `acme/docs#41`, Recipe search, planned against `spec_ref`.
@@ -638,7 +985,40 @@ fn reports_a_spec_ref_outside_the_history_read_as_not_checked() {
              Search (fd-000002, draft)  search/search.md\n  \
              can't check it: its spec-ref `{proposal}` isn't in the history of `HEAD`\n\
              \n\
-             1 open issue: none stale, 1 not checked\n"
+             0 open issues: none stale, 1 not checked\n"
+        )
+    );
+    assert_eq!(run.code, 1);
+}
+
+/// Inside the docs clone, `stale` reads `HEAD`, and an issue without a spec-ref is planned
+/// against the default branch. A clone behind `origin/HEAD` lacks that commit in its history,
+/// so comparing with it would miss changes or count `origin`'s.
+#[test]
+fn reports_a_creation_time_commit_outside_the_history_read_as_not_checked() {
+    let (fixture, first) = docs("stale-behind", "acme/docs#41", "");
+    edit_search(&fixture, "", "acme/docs#41");
+    let later = publish(&fixture, "", LATER);
+    let behind = ["checkout", "-q", "-b", "behind", &first];
+    git(&fixture, "", &behind, LATER);
+    let details = GhIssue {
+        title: "Recipe search",
+        created_at: Some("2026-10-12T09:00:00Z"),
+        ..GhIssue::default()
+    };
+    issue(&fixture, 41, details);
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    assert_eq!(
+        run.stdout,
+        format!(
+            "acme/docs#41 Recipe search\n  \
+             Search (fd-000002, draft)  search/search.md\n  \
+             can't check it: its creation-time commit `{}` isn't in the history of `HEAD`\n\
+             \n\
+             0 open issues: none stale, 1 not checked\n",
+            short(&fixture, "", &later)
         )
     );
     assert_eq!(run.code, 1);
@@ -696,7 +1076,7 @@ fn reports_an_issue_whose_diff_a_partial_clone_cant_read_as_not_checked() {
     assert!(run.stdout.contains(&why), "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .ends_with("\n1 open issue: none stale, 1 not checked\n")
+            .ends_with("\n0 open issues: none stale, 1 not checked\n")
     );
     assert_eq!(run.code, 1);
 }
@@ -898,6 +1278,42 @@ fn ignores_a_change_that_only_adds_issues_to_the_nodes_work() {
     );
 }
 
+/// A change that a later commit reverts leaves the node's files as they were when the issue
+/// was planned, so it doesn't count.
+#[test]
+fn ignores_a_change_that_a_later_commit_reverts() {
+    let (fixture, first) = docs("stale-reverted", "acme/docs#41", "");
+    edit_search(&fixture, "", "acme/docs#41");
+    publish(&fixture, "", LATER);
+    let revert = ["revert", "--no-edit", "HEAD"];
+    git(&fixture, "", &revert, "2026-10-12T10:00:00Z");
+    let reverted = git(&fixture, "", &["rev-parse", "HEAD"], FIRST);
+    push(&fixture, "", &reverted);
+    planned_issue(&fixture, &first);
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    assert_eq!(run.stdout, "1 open issue: none stale\n");
+    assert_eq!(run.code, 0);
+}
+
+/// A change to a text file's mode alone adds and removes no lines, so it doesn't count.
+#[test]
+fn ignores_a_change_to_a_files_mode_alone() {
+    let mut files = files("", "acme/docs#41", "");
+    files.push(("search/notes.md".into(), "# Notes\n".into()));
+    let (fixture, first) = docs_with("stale-mode", &files);
+    let runnable = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(fixture.path("search/notes.md"), runnable).unwrap();
+    publish(&fixture, "", LATER);
+    planned_issue(&fixture, &first);
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    assert_eq!(run.stdout, "1 open issue: none stale\n");
+    assert_eq!(run.code, 0);
+}
+
 /// The stale block for Recipe search, linked to the node `heading`, whose only change since
 /// `first` is the new file `file`, a node file of 9 lines.
 fn new_file_block(
@@ -993,7 +1409,7 @@ fn reports_an_issue_whose_history_a_treeless_clone_cant_read_as_not_checked() {
     assert!(run.stdout.contains(&why), "{}{}", run.stdout, run.stderr);
     assert!(
         run.stdout
-            .ends_with("\n1 open issue: none stale, 1 not checked\n")
+            .ends_with("\n0 open issues: none stale, 1 not checked\n")
     );
     assert_eq!(run.code, 1);
 }

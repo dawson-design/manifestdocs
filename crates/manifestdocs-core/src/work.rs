@@ -329,20 +329,23 @@ pub struct GitHubWork<'a> {
     pub parents: &'a Parents,
 }
 
-/// The issues the nodes below `entry` list in `work`, other than those `node` lists itself.
-/// When two nodes list one issue, the shallower node takes it, and of two at one depth, the
-/// first in outline order.
-pub fn takeovers<'a>(tree: &'a Tree, entry: &'a Entry, node: &'a Node) -> Takeovers<'a> {
-    let own: BTreeSet<IssueKey> = node.work.iter().map(IssueKey::from).collect();
+/// The issues the nodes below `entry` list in `work`, other than those `entry` lists itself.
+/// A node with frontmatter errors still takes the issues it lists, as `entry_work` reads
+/// them. When two nodes list one issue, the shallower node takes it, and of two at one depth,
+/// the first in outline order.
+pub fn takeovers<'a>(tree: &'a Tree, snapshot: &Snapshot, entry: &'a Entry) -> Takeovers<'a> {
+    let own = entry_work(snapshot, entry);
+    let own: BTreeSet<IssueKey> = own.iter().map(IssueKey::from).collect();
     let mut below = tree.outline(&entry.location.folder(), None);
     below.retain(|(level, _)| *level > 0);
     // A stable sort keeps outline order within each level.
     below.sort_by_key(|(level, _)| *level);
     let mut taken = Takeovers::new();
     for (_, child) in below {
-        let work = child.node.iter().flat_map(|node| node.work.iter());
-        for issue in work.filter(|issue| !own.contains(&IssueKey::from(*issue))) {
-            taken.entry(issue.into()).or_insert(child);
+        let work = entry_work(snapshot, child);
+        let keys = work.iter().map(IssueKey::from);
+        for key in keys.filter(|key| !own.contains(key)) {
+            taken.entry(key).or_insert(child);
         }
     }
     taken
@@ -614,9 +617,10 @@ fn work_listings<'a>(tree: &'a Tree, snapshot: &Snapshot) -> BTreeMap<IssueKey, 
     listed
 }
 
-// A node with frontmatter errors still links its issues, so `context` prints its errors
-// rather than letting a node above it stand in.
-fn entry_work(snapshot: &Snapshot, entry: &Entry) -> Vec<IssueRef> {
+/// The issues `entry` lists in `work`. A node with frontmatter errors still links its issues,
+/// so `context` prints its errors and `stale` lists its issues as not checked, rather than
+/// letting a node above it stand in.
+pub(crate) fn entry_work(snapshot: &Snapshot, entry: &Entry) -> Vec<IssueRef> {
     if let Ok(node) = &entry.node {
         return node.work.clone();
     }
