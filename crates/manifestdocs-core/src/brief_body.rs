@@ -13,6 +13,12 @@ use crate::finding::Problem;
 use crate::markdown::{line_index, line_starts, options};
 use crate::node::NonEmptyString;
 
+/// The facts a question can state.
+const QUESTION_FACTS: &[&str] = &["Blocks", "Pick", "Other", "Reversible"];
+
+/// The facts an option can state.
+const OPTION_FACTS: &[&str] = &["Evidence"];
+
 /// What a brief's body holds, and the problems found reading it.
 pub(crate) struct Body {
     pub(crate) intro: String,
@@ -84,6 +90,9 @@ struct Lead {
 
 /// One `Key: value` item in a facts list.
 struct Fact {
+    /// The known name that `key` matches in any capitals.
+    name: Option<&'static str>,
+    /// As the author wrote it.
     key: String,
     value: String,
     line: u32,
@@ -116,6 +125,18 @@ impl Block {
             return None;
         };
         (lead.text.trim().trim_end_matches(['.', ':']) == name).then_some(lead)
+    }
+
+    /// Whether this can be the recommendation when it follows a `**Recommendation.**` with no
+    /// text: a list, or a paragraph that doesn't open another part of the question.
+    fn can_recommend(&self) -> bool {
+        match self {
+            Self::List { .. } => true,
+            Self::Paragraph { .. } => {
+                self.lead_named("Drivers").is_none() && self.lead_named("Recommendation").is_none()
+            }
+            Self::Other { .. } => false,
+        }
     }
 }
 
@@ -168,7 +189,7 @@ impl BodyReader<'_> {
         let head = heading.range.end..options.first().map_or(end, |first| first.range.start);
         let blocks = self.blocks(head.clone());
         let mut skipped = Vec::new();
-        let facts = self.leading_facts(&blocks, &mut skipped);
+        let facts = self.leading_facts(&blocks, QUESTION_FACTS, &mut skipped);
         let facts = self.question_facts(facts);
         let drivers = self.drivers(&blocks, &mut skipped);
         let recommendation = self.recommendation(&blocks, &mut skipped);
@@ -227,9 +248,9 @@ impl BodyReader<'_> {
         let blocks = self.blocks(range.clone());
         let mut skipped = Vec::new();
         let mut evidence = None;
-        for fact in self.leading_facts(&blocks, &mut skipped) {
-            match fact.key.as_str() {
-                "Evidence" => evidence = self.fact_value(&fact, Evidence::parse).or(evidence),
+        for fact in self.leading_facts(&blocks, OPTION_FACTS, &mut skipped) {
+            match fact.name {
+                Some("Evidence") => evidence = self.fact_value(&fact, Evidence::parse).or(evidence),
                 _ => self.report(fact.line, Problem::UnknownFact(fact.key)),
             }
         }
@@ -250,11 +271,15 @@ impl BodyReader<'_> {
             reversible: None,
         };
         for fact in facts {
-            match fact.key.as_str() {
-                "Blocks" => read.blocks = Some(fact.value).filter(|value| !value.is_empty()),
-                "Pick" => read.pick = self.fact_value(&fact, Pick::parse).unwrap_or(read.pick),
-                "Other" => read.other = self.fact_value(&fact, parse_yes_no).unwrap_or(read.other),
-                "Reversible" => {
+            match fact.name {
+                Some("Blocks") => read.blocks = Some(fact.value).filter(|value| !value.is_empty()),
+                Some("Pick") => {
+                    read.pick = self.fact_value(&fact, Pick::parse).unwrap_or(read.pick)
+                }
+                Some("Other") => {
+                    read.other = self.fact_value(&fact, parse_yes_no).unwrap_or(read.other)
+                }
+                Some("Reversible") => {
                     read.reversible = self.fact_value(&fact, parse_yes_no).or(read.reversible);
                 }
                 _ => self.report(fact.line, Problem::UnknownFact(fact.key)),
@@ -276,30 +301,41 @@ impl BodyReader<'_> {
         parsed
     }
 
-    /// The facts list that opens `blocks`: a list whose items are all one `Key: value` line.
-    /// Its range goes in `skipped`.
-    fn leading_facts(&self, blocks: &[Block], skipped: &mut Vec<Range<usize>>) -> Vec<Fact> {
+    /// The facts list that opens `blocks`: a list whose items are all one `Key: value` line,
+    /// with at least one key in `known` or every key capitalized. Its range goes in `skipped`.
+    fn leading_facts(
+        &self,
+        blocks: &[Block],
+        known: &[&'static str],
+        skipped: &mut Vec<Range<usize>>,
+    ) -> Vec<Fact> {
         let Some(Block::List { range, items }) = blocks.first() else {
             return Vec::new();
         };
-        let facts: Option<Vec<Fact>> = items.iter().map(|item| self.fact(item)).collect();
+        let facts: Option<Vec<Fact>> = items.iter().map(|item| self.fact(item, known)).collect();
         let Some(facts) = facts else {
             return Vec::new();
         };
+        let any_known = facts.iter().any(|fact| fact.name.is_some());
+        let capitalized = |fact: &Fact| fact.key.starts_with(|c: char| c.is_ascii_uppercase());
+        if !any_known && !facts.iter().all(capitalized) {
+            return Vec::new();
+        }
         skipped.push(range.clone());
         facts
     }
 
-    fn fact(&self, item: &Item) -> Option<Fact> {
+    fn fact(&self, item: &Item, known: &[&'static str]) -> Option<Fact> {
         if item.nested {
             return None;
         }
         let text = item_text(&self.body[item.range.clone()]);
         let (key, value) = text.split_once(':')?;
         let key = key.trim_end();
-        let starts_upper = key.starts_with(|c: char| c.is_ascii_uppercase());
         let words = key.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ');
-        (starts_upper && words).then(|| Fact {
+        let mut known = known.iter().copied();
+        (!key.is_empty() && words).then(|| Fact {
+            name: known.find(|name| name.eq_ignore_ascii_case(key)),
             key: key.to_owned(),
             value: value.trim().to_owned(),
             line: self.line(item.range.start),
@@ -321,17 +357,22 @@ impl BodyReader<'_> {
         texts.filter(|text| !text.is_empty()).collect()
     }
 
-    /// The text after `**Recommendation.**` in the first paragraph that opens with it. The
-    /// paragraph's range goes in `skipped`.
+    /// The text after `**Recommendation.**` in the first paragraph that opens with it, or the
+    /// block after that paragraph when it holds no more text. The ranges read go in `skipped`.
     fn recommendation(&self, blocks: &[Block], skipped: &mut Vec<Range<usize>>) -> Option<String> {
-        let block = blocks.iter().find_map(|block| {
+        let (index, lead) = blocks.iter().enumerate().find_map(|(index, block)| {
             let lead = block.lead_named("Recommendation")?;
-            Some((block.range(), lead))
-        });
-        let (range, lead) = block?;
+            Some((index, lead))
+        })?;
+        let range = blocks[index].range();
         skipped.push(range.clone());
         let text = self.body[lead.end..range.end].trim();
-        (!text.is_empty()).then(|| text.to_owned())
+        if !text.is_empty() {
+            return Some(text.to_owned());
+        }
+        let next = blocks.get(index + 1).filter(|next| next.can_recommend())?;
+        skipped.push(next.range().clone());
+        Some(self.body[next.range().clone()].trim().to_owned())
     }
 
     /// The Markdown in `range` outside the `skipped` ranges, with a blank line between parts.
@@ -593,6 +634,195 @@ mod tests {
         );
         assert_eq!(question.options[0].evidence, None);
         assert_eq!(question.options[0].detail, "- Evidence: spike\n  - nested");
+    }
+
+    /// A question that opens with `head`, with a recommendation and two options.
+    fn question_after(head: &str) -> Body {
+        read_body(
+            &format!(
+                "## D1. Which engine?\n\n{head}\n\n**Recommendation.** (a).\n\n### a. One\n\n### b. Two\n"
+            ),
+            1,
+        )
+    }
+
+    #[test]
+    fn reads_known_fact_names_in_any_capitals() {
+        let body = question_after("- reversible: no\n- Pick: any");
+
+        let question = &body.questions[0];
+        assert!(body.problems.is_empty(), "{:?}", body.problems);
+        assert_eq!(
+            (question.reversible, question.pick),
+            (Some(false), Pick::Any)
+        );
+        assert_eq!(question.context, "");
+
+        let body = question_after("- BLOCKS: search\n- pick: any\n- oTHER: no\n- REVERSIBLE: no");
+
+        let question = &body.questions[0];
+        assert!(body.problems.is_empty(), "{:?}", body.problems);
+        assert_eq!(question.blocks.as_deref(), Some("search"));
+        assert_eq!(
+            (question.pick, question.other, question.reversible),
+            (Pick::Any, false, Some(false))
+        );
+        assert_eq!(question.context, "");
+    }
+
+    #[test]
+    fn reads_an_options_evidence_in_any_capitals() {
+        let body = read_body(
+            "## D1. Which engine?\n\n**Recommendation.** (a).\n\n### a. One\n- evidence: spike\n- cost: low\n\nFast.\n\n### b. Two\n- EVIDENCE: mockup\n",
+            1,
+        );
+
+        let [one, two] = body.questions[0].options.as_slice() else {
+            panic!("two options: {:?}", body.questions);
+        };
+        assert_eq!(body.problems, [(7, Problem::UnknownFact("cost".into()))]);
+        assert_eq!(one.evidence, Some(Evidence::Spike));
+        assert_eq!(one.detail, "Fast.");
+        assert_eq!(two.evidence, Some(Evidence::Mockup));
+        assert_eq!(two.detail, "");
+    }
+
+    #[test]
+    fn reports_the_other_names_in_a_list_with_a_known_fact() {
+        let body = question_after("- owner: sam\n- reversible: no\n- Cost: low\n- evidence: spike");
+
+        let question = &body.questions[0];
+        assert_eq!(
+            body.problems,
+            [
+                (3, Problem::UnknownFact("owner".into())),
+                (5, Problem::UnknownFact("Cost".into())),
+                (6, Problem::UnknownFact("evidence".into())),
+            ]
+        );
+        assert_eq!(question.reversible, Some(false));
+        assert_eq!(question.context, "");
+    }
+
+    #[test]
+    fn reads_a_list_with_no_known_fact_as_facts_only_when_every_name_is_capitalized() {
+        let body = question_after("- Owner: sam\n- Cost: low");
+
+        assert_eq!(
+            body.problems,
+            [
+                (3, Problem::UnknownFact("Owner".into())),
+                (4, Problem::UnknownFact("Cost".into())),
+            ]
+        );
+        assert_eq!(body.questions[0].context, "");
+
+        for list in [
+            "- Owner: sam\n- cost: low",
+            "- evidence: spike",
+            "- https://example.com",
+        ] {
+            let body = question_after(list);
+
+            assert!(body.problems.is_empty(), "{list}: {:?}", body.problems);
+            assert_eq!(body.questions[0].context, list);
+        }
+    }
+
+    #[test]
+    fn reads_a_list_with_a_known_fact_and_other_text_as_context() {
+        for list in [
+            "- reversible: no\n- see the [spike](spike.md)",
+            "- reversible: no\n- : no name",
+            "- reversible: no\n  - nested",
+        ] {
+            let body = question_after(list);
+
+            let question = &body.questions[0];
+            assert!(body.problems.is_empty(), "{list}: {:?}", body.problems);
+            assert_eq!(question.reversible, None, "{list}");
+            assert_eq!(question.context, list);
+        }
+    }
+
+    /// The problems, recommendation and context of a question that holds `text`.
+    fn recommendation_in(text: &str) -> (Vec<(u32, Problem)>, Option<String>, String) {
+        let body = read_body(
+            &format!("## D1. Which engine?\n\n{text}\n\n### a. One\n\n### b. Two\n"),
+            1,
+        );
+        let question = body.questions.into_iter().next().expect("one question");
+        (body.problems, question.recommendation, question.context)
+    }
+
+    #[test]
+    fn reads_the_block_after_a_recommendation_lead_alone_on_its_line() {
+        let cases = [
+            ("(b), because it's fast.", "(b), because it's fast."),
+            (
+                "**(b)**, because it's\nfast.",
+                "**(b)**, because it's\nfast.",
+            ),
+            ("- (b)\n- It's fast.", "- (b)\n- It's fast."),
+            ("1. (b)\n\n2. It's fast.", "1. (b)\n\n2. It's fast."),
+        ];
+        for (next, recommendation) in cases {
+            let read = recommendation_in(&format!(
+                "Before.\n\n**Recommendation.**\n\n{next}\n\nAfter.\n\nLast."
+            ));
+
+            assert_eq!(
+                read,
+                (
+                    Vec::new(),
+                    Some(recommendation.to_owned()),
+                    "Before.\n\nAfter.\n\nLast.".to_owned()
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_the_block_after_an_inline_recommendation_as_context() {
+        let read = recommendation_in("**Recommendation.** (b).\n\nAfter.");
+
+        assert_eq!(
+            read,
+            (Vec::new(), Some("(b).".to_owned()), "After.".to_owned())
+        );
+    }
+
+    #[test]
+    fn finds_no_recommendation_when_no_paragraph_or_list_follows_the_lead() {
+        let cases = [
+            ("", ""),
+            ("**Recommendation.** (b).", "**Recommendation.** (b)."),
+            ("**Drivers.** Speed.", "**Drivers.** Speed."),
+            ("> (b).", "> (b)."),
+            ("```text\n(b).\n```", "```text\n(b).\n```"),
+            ("#### (b)\n\nFast.", "#### (b)\n\nFast."),
+            ("---\n\n(b).", "---\n\n(b)."),
+        ];
+        for (next, context) in cases {
+            let read = recommendation_in(&format!("**Recommendation.**\n\n{next}"));
+
+            let id = QuestionId::parse("D1").expect("a question ID");
+            let problems = vec![(1, Problem::QuestionWithoutRecommendation(id))];
+            assert_eq!(read, (problems, None, context.to_owned()));
+        }
+    }
+
+    #[test]
+    fn reads_the_drivers_after_a_recommendation_lead_with_no_text() {
+        let body = read_body(
+            "## D1. Which engine?\n\n**Recommendation.**\n\n**Drivers.**\n- Speed\n\n### a. One\n\n### b. Two\n",
+            1,
+        );
+
+        let question = &body.questions[0];
+        assert_eq!(question.recommendation, None);
+        assert_eq!(question.drivers, ["Speed"]);
+        assert_eq!(question.context, "");
     }
 
     #[test]

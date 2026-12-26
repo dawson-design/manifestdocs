@@ -348,6 +348,76 @@ fn warns_about_unknown_fields_and_facts_and_a_missing_recommendation() {
 }
 
 #[test]
+fn reads_fact_names_in_any_capitals_and_warns_about_the_unknown_ones_beside_them() {
+    let body = "## D1. Which engine?\n\n- reversible: no\n- Pick: any\n- owner: sam\n\n**Recommendation.** (a).\n\n### a. One\n- evidence: spike\n- Cost: low\n\n### b. Two\n";
+
+    let run = check_brief("briefs-fact-capitals", &with_body(body));
+
+    assert_eq!(
+        run.stdout,
+        format!(
+            "{FILE}:15: warning: unknown fact `owner`\n\
+             {FILE}:21: warning: unknown fact `Cost`\n\
+             \n2 nodes: 2 warnings\n"
+        )
+    );
+    assert_eq!(run.code, 0);
+}
+
+#[test]
+fn reports_a_value_a_lowercase_fact_doesnt_take() {
+    let body = "## D1. Which engine?\n\n- reversible: maybe\n\n**Recommendation.** (a).\n\n### a. One\n\n### b. Two\n";
+
+    let run = check_brief("briefs-lowercase-value", &with_body(body));
+
+    assert_eq!(
+        run.stdout,
+        format!(
+            "{FILE}:13: error: `reversible: maybe` isn't allowed: expected `yes` or `no`\n\
+             \n2 nodes: 1 error\n"
+        )
+    );
+    assert_eq!(run.code, 1);
+}
+
+#[test]
+fn passes_a_list_of_lowercase_names_with_no_known_fact() {
+    let body = "## D1. Which engine?\n\n- owner: sam\n- cost: low\n\n**Recommendation.** (a).\n\n### a. One\n\n### b. Two\n";
+
+    let run = check_brief("briefs-lowercase-context", &with_body(body));
+
+    assert_eq!(run.stdout, "2 nodes: no problems\n");
+    assert_eq!(run.code, 0);
+}
+
+#[test]
+fn passes_a_recommendation_in_the_block_after_its_lead() {
+    let body = "## D1. Which engine?\n\n**Recommendation.**\n\n**(a)**, because it's fast.\n\n### a. One\n\n### b. Two\n\n## D2. Which host?\n\n**Recommendation.**\n\n- (b)\n\n### a. One\n\n### b. Two\n";
+
+    let run = check_brief("briefs-recommendation-below", &with_body(body));
+
+    assert_eq!(run.stdout, "2 nodes: no problems\n");
+    assert_eq!(run.code, 0);
+}
+
+#[test]
+fn warns_when_no_recommendation_follows_its_lead() {
+    let body = "## D1. Which engine?\n\n**Recommendation.**\n\n**Drivers.**\n- Speed\n\n### a. One\n\n### b. Two\n\n## D2. Which host?\n\n**Recommendation.**\n\n### a. One\n\n### b. Two\n";
+
+    let run = check_brief("briefs-recommendation-empty", &with_body(body));
+
+    assert_eq!(
+        run.stdout,
+        format!(
+            "{FILE}:11: warning: question `D1` has no **Recommendation.**\n\
+             {FILE}:22: warning: question `D2` has no **Recommendation.**\n\
+             \n2 nodes: 2 warnings\n"
+        )
+    );
+    assert_eq!(run.code, 0);
+}
+
+#[test]
 fn reports_body_problems_when_the_frontmatter_has_errors_too() {
     let head = HEAD.replace("status: open", "status: final");
     let body = "## D1. Which engine?\n\n**Recommendation.** (a).\n\n### a. One\n";
