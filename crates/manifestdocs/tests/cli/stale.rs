@@ -1153,6 +1153,42 @@ fn ignores_a_change_that_only_adds_issues_to_the_nodes_work() {
     );
 }
 
+/// A change that a later commit reverts leaves the node's files as they were when the issue
+/// was planned, so it doesn't count.
+#[test]
+fn ignores_a_change_that_a_later_commit_reverts() {
+    let (fixture, first) = docs("stale-reverted", "acme/docs#41", "");
+    edit_search(&fixture, "", "acme/docs#41");
+    publish(&fixture, "", LATER);
+    let revert = ["revert", "--no-edit", "HEAD"];
+    git(&fixture, "", &revert, "2026-10-12T10:00:00Z");
+    let reverted = git(&fixture, "", &["rev-parse", "HEAD"], FIRST);
+    push(&fixture, "", &reverted);
+    planned_issue(&fixture, &first);
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    assert_eq!(run.stdout, "1 open issue: none stale\n");
+    assert_eq!(run.code, 0);
+}
+
+/// A change to a text file's mode alone adds and removes no lines, so it doesn't count.
+#[test]
+fn ignores_a_change_to_a_files_mode_alone() {
+    let mut files = files("", "acme/docs#41", "");
+    files.push(("search/notes.md".into(), "# Notes\n".into()));
+    let (fixture, first) = docs_with("stale-mode", &files);
+    let runnable = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(fixture.path("search/notes.md"), runnable).unwrap();
+    publish(&fixture, "", LATER);
+    planned_issue(&fixture, &first);
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    assert_eq!(run.stdout, "1 open issue: none stale\n");
+    assert_eq!(run.code, 0);
+}
+
 /// The stale block for Recipe search, linked to the node `heading`, whose only change since
 /// `first` is the new file `file`, a node file of 9 lines.
 fn new_file_block(

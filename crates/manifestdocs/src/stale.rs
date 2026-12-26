@@ -417,12 +417,22 @@ impl History {
         Ok(&self.listings[id])
     }
 
+    /// A change that a later commit reverted leaves no file different from the baseline, and
+    /// a change to a text file's mode alone leaves one with no lines added or removed.
     fn diff(&self, since: Option<&Commit>, paths: &PathSet) -> Result<Compared> {
         let base = since.map(|since| since.id.as_str());
         let Some(latest) = git::latest_change(&self.clone, base, &self.head.id, paths)? else {
             return Ok(Compared::Current);
         };
-        let files = git::diff_summary(&self.clone, base, &latest.id, paths)?;
+        let mut files = git::diff_summary(&self.clone, base, &latest.id, paths)?;
+        let no_lines = Lines::Text {
+            added: 0,
+            removed: 0,
+        };
+        files.retain(|file| file.lines != no_lines);
+        if files.is_empty() {
+            return Ok(Compared::Current);
+        }
         Ok(Compared::Changed { latest, files })
     }
 }
