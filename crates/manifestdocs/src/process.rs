@@ -110,7 +110,10 @@ mod tests {
 
     use super::*;
 
+    /// For a command that must reach its limit.
     const SHORT: Duration = Duration::from_millis(200);
+    /// For a command that must not, however busy the machine is.
+    const GENEROUS: Duration = Duration::from_secs(60);
 
     fn sh(script: &str) -> Command {
         let mut command = Command::new("sh");
@@ -140,7 +143,7 @@ mod tests {
 
     #[test]
     fn returns_the_output_of_a_command_that_finishes_in_time() {
-        let run = output_within(&mut sh("printf out; printf err >&2; exit 3"), SHORT);
+        let run = output_within(&mut sh("printf out; printf err >&2; exit 3"), GENEROUS);
 
         let output = run.unwrap();
         assert_eq!(output.stdout, b"out");
@@ -158,7 +161,7 @@ mod tests {
 
     #[test]
     fn fails_to_run_a_program_that_isnt_installed() {
-        let run = output_within(&mut Command::new("mfd-no-such-program"), SHORT);
+        let run = output_within(&mut Command::new("mfd-no-such-program"), GENEROUS);
 
         assert!(
             matches!(&run, Err(RunError::Io(error)) if error.kind() == io::ErrorKind::NotFound),
