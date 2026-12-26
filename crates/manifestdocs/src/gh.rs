@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::process::Command;
+use std::time::Duration;
 
 use manifestdocs_core::refs::{Host, IssueRef, RepoRef};
 use manifestdocs_core::work::{
@@ -12,12 +13,19 @@ use manifestdocs_core::work::{
 };
 use serde_json::{Value, json};
 
+use crate::process::{self, RunError};
+
 #[derive(Debug)]
 pub enum GhError {
     Missing,
     Unauthenticated { host: Host },
+    TimedOut,
     Failed(String),
 }
+
+/// How long one `gh` request may take. GitHub ends a GraphQL query after 10 seconds, so only
+/// a stalled network or `gh` reaches this.
+const LIMIT: Duration = Duration::from_secs(120);
 
 /// Whether `gh` can read one issue.
 #[derive(Debug, PartialEq, Eq)]
@@ -590,9 +598,10 @@ fn graphql(host: &Host, fields: &[(&str, &str)]) -> Result<Value, GhError> {
     for (key, value) in fields {
         command.args(["-f", &format!("{key}={value}")]);
     }
-    let output = command.output().map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound => GhError::Missing,
-        _ => GhError::Failed(format!("can't run `gh`: {error}")),
+    let output = process::output_within(&mut command, LIMIT).map_err(|error| match error {
+        RunError::TimedOut => GhError::TimedOut,
+        RunError::Io(error) if error.kind() == io::ErrorKind::NotFound => GhError::Missing,
+        RunError::Io(error) => GhError::Failed(format!("can't run `gh`: {error}")),
     })?;
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
     // A host with no stored token gets an anonymous request, which GitHub refuses with 401.
@@ -621,6 +630,11 @@ impl fmt::Display for GhError {
             Self::Unauthenticated { host } => write!(
                 f,
                 "`gh` isn't logged in to {host}; run `gh auth login --hostname {host}`"
+            ),
+            Self::TimedOut => write!(
+                f,
+                "`gh api graphql` didn't finish within {}, so it was stopped",
+                process::spoken(LIMIT)
             ),
             Self::Failed(detail) => write!(f, "`gh` failed: {detail}"),
         }
@@ -730,6 +744,14 @@ mod tests {
                     created_at: "2026-10-01T09:30:00Z".into(),
                 }),
             }
+        );
+    }
+
+    #[test]
+    fn names_the_request_and_the_limit_when_gh_runs_too_long() {
+        assert_eq!(
+            GhError::TimedOut.to_string(),
+            "`gh api graphql` didn't finish within 2 minutes, so it was stopped"
         );
     }
 
