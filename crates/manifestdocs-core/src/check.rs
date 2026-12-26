@@ -6,7 +6,8 @@ use crate::brief::{brief_findings, read_briefs};
 use crate::config::{self, TreeConfig};
 use crate::finding::{Field, Finding, Problem, Severity};
 use crate::frontmatter::{self, Split};
-use crate::layout::{Layout, NodeFile, briefs_folder, layout};
+use crate::id::NodeId;
+use crate::layout::{Layout, NodeFile, layout, reserved_folder};
 use crate::link::{LinkTarget, Targets, resolve};
 use crate::markdown::{Link, outline};
 use crate::node::{NodeLocation, ParsedNode, declared_id, read_node_file};
@@ -270,15 +271,14 @@ fn not_utf8(snapshot: &Snapshot) -> Vec<Finding> {
 }
 
 // A node ID outside a node file usually means a folder was renamed without its node file.
-// Files in a briefs folder are skipped, as decision records are: the folder's name, not its
-// files, is why they aren't nodes.
+// Under a reserved folder it means a node that the folder's name drops from the tree, such
+// as a feature called Briefs.
 fn stray_node_ids(snapshot: &Snapshot, layout: &Layout) -> Vec<Finding> {
     let node_files: BTreeSet<&TreePath> = layout.node_files.iter().map(|f| &f.path).collect();
     let others = layout
-        .checked
+        .markdown
         .iter()
-        .filter(|file| !node_files.contains(file))
-        .filter(|file| briefs_folder(file).is_none());
+        .filter(|file| !node_files.contains(file));
     others
         .filter_map(|file| {
             let Split::Present(frontmatter) = frontmatter::split(markdown(snapshot, file)?) else {
@@ -289,10 +289,20 @@ fn stray_node_ids(snapshot: &Snapshot, layout: &Layout) -> Vec<Finding> {
             Some(Finding {
                 file: file.clone(),
                 line: Some(key.map_or(1, |key| key.line)),
-                problem: Problem::NodeIdOutsideNodeFile(id),
+                problem: stray_node_id(file, id),
             })
         })
         .collect()
+}
+
+fn stray_node_id(file: &TreePath, id: NodeId) -> Problem {
+    match reserved_folder(file) {
+        Some((_, folder)) => Problem::NodeInReservedFolder {
+            id,
+            folder: folder.file_name().to_owned(),
+        },
+        None => Problem::NodeIdOutsideNodeFile(id),
+    }
 }
 
 fn layout_findings(config: &TreeConfig, layout: &Layout, nodes: &[ParsedNode]) -> Vec<Finding> {

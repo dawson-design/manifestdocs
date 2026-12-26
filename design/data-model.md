@@ -140,7 +140,7 @@ The types can't express these, so `check` does.
 - `title` and `summary` are double-quoted. An unquoted `: ` breaks the YAML, an unquoted ` #` silently cuts the value short, and a bare `true` or `null` isn't text.
 - `check` validates links in supporting docs as well as in node bodies.
 - A Markdown file under the tree that isn't UTF-8, such as one saved as UTF-16, is a `NotUtf8` error on the file, and `check` checks the rest of the tree, with links to headings in that file left unchecked. It's the same whether the tree is read from the working tree or a commit. Any other failure to read a file, such as a blob a partial clone lacks, still stops `check` with exit code 2.
-- A folder named `decisions` under a node is its records folder, and one named `briefs` is its briefs folder. Neither is ever a node, and when they nest, the outer one decides.
+- A folder named `decisions` under a node is its records folder, and one named `briefs` is its briefs folder. Neither is ever a node, and when they nest, the outer one decides. A node ID in any Markdown file under either is a `NodeInReservedFolder` error on its `id` line, so a node there doesn't drop out of the tree unreported. A record whose `id` is a node ID by mistake gets it too, beside `MalformedDecisionId`.
 - `NoRootNode` is reported on `manifestdocs.yaml` and names the expected root node file. `NestedTreeSkipped` is reported on the nested tree's folder.
 - Anchors must match a heading's GitHub slug exactly. Supersession cycles aren't detected.
 - A pointer is read only when walking up finds no tree, and the nearest one wins. Its `tree` is required, isn't absolute and doesn't start with `~`, and must lead to a folder with `manifestdocs.yaml`. An unknown key is an error. A `.manifestdocs/` folder without `config.yaml` is skipped.
@@ -253,6 +253,7 @@ struct ParsedBrief {
 //   DuplicateQuestionId(QuestionId), DuplicateOptionId(OptionId), TooFewOptions, RecommendedTwice,
 //   UnknownFactValue { key: String, value: String },
 //   MalformedBriefRef(String), BriefRefNotFound(BriefId), BriefQuestionNotFound(BriefRef),
+//   NodeInReservedFolder { id: NodeId, folder: String },   // a node ID under a `decisions/` or `briefs/` folder, named `folder`
 //   BriefTopicMismatch { folder: String },          // warning
 //   QuestionWithoutRecommendation(QuestionId),      // warning
 //   DecidedQuestionUnrecorded(QuestionId),          // warning: a `decided` brief's question has no record

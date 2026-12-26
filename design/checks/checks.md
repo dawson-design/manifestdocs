@@ -13,7 +13,7 @@ summary: "Validates a tree, its decision records and its decision briefs, so `ch
 - Every node has valid frontmatter, a unique ID, and a double-quoted `title` and `summary`.
 - Every reference and link resolves: node IDs, `superseded_by`, and local Markdown links and their anchors in node bodies and supporting docs.
 - Superseded nodes name a replacement that exists and isn't the node itself.
-- A Markdown file with a node `id` that isn't a node file, such as after a folder or tree rename, is an error.
+- A Markdown file with a node `id` that isn't a node file, such as after a folder or tree rename, is an error. From 1.0, so is a node `id` in any Markdown file under a `decisions/` or `briefs/` folder, such as `briefs/briefs.md`, since a folder with either name is never a node, nor is any folder in it.
 - Every decision record has valid frontmatter, a node that exists, and a `supersedes` reference that resolves. An unknown field in a record's frontmatter is a warning, as in a node's.
 - At most one accepted decision per `topic` within a node. An accepted record whose `supersedes` names a record that isn't `superseded` is an error, because both would stay in force.
 - Warnings for more than one accepted or proposed record per `topic` within a node, and for two records that supersede the same record, because parallel factory runs can each land a proposal on one question.

@@ -67,6 +67,11 @@ pub enum Problem {
     SupersededBySelf,
     ReplacementNotFound(NodeId),
     NodeIdOutsideNodeFile(NodeId),
+    /// A node ID in a file under a reserved folder named `folder`, such as `briefs`.
+    NodeInReservedFolder {
+        id: NodeId,
+        folder: String,
+    },
     BrokenLink(String),
     /// `path` is the link's path as written, and `anchor` the part after `#`.
     MissingAnchor {
@@ -188,6 +193,7 @@ impl Problem {
             | Self::SupersededBySelf
             | Self::ReplacementNotFound(_)
             | Self::NodeIdOutsideNodeFile(_)
+            | Self::NodeInReservedFolder { .. }
             | Self::BrokenLink(_)
             | Self::MissingAnchor { .. }
             | Self::MalformedDecisionId(_)
@@ -234,6 +240,7 @@ impl Problem {
             Self::SupersededBySelf => "superseded_by_self",
             Self::ReplacementNotFound(_) => "replacement_not_found",
             Self::NodeIdOutsideNodeFile(_) => "node_id_outside_node_file",
+            Self::NodeInReservedFolder { .. } => "node_in_reserved_folder",
             Self::BrokenLink(_) => "broken_link",
             Self::MissingAnchor { .. } => "missing_anchor",
             Self::NoRootNode { .. } => "no_root_node",
@@ -383,6 +390,10 @@ impl fmt::Display for Problem {
                     "node ID `{id}` in a file that isn't named after its folder"
                 )
             }
+            Self::NodeInReservedFolder { id, folder } => write!(
+                f,
+                "node ID `{id}` under a `{folder}/` folder: a folder named `{folder}` is never a node, nor is any folder in it"
+            ),
             Self::BrokenLink(target) => write!(f, "broken link `{target}`"),
             Self::MissingAnchor { path, anchor } => write!(f, "no heading `#{anchor}` in `{path}`"),
             Self::NoRootNode { expected } => write!(f, "no root node `{expected}`"),
@@ -539,6 +550,10 @@ mod tests {
             Problem::SupersededBySelf,
             Problem::ReplacementNotFound(id()),
             Problem::NodeIdOutsideNodeFile(id()),
+            Problem::NodeInReservedFolder {
+                id: id(),
+                folder: text(),
+            },
             Problem::BrokenLink(text()),
             Problem::MissingAnchor {
                 path: text(),
@@ -621,6 +636,7 @@ mod tests {
                 "superseded_by_self",
                 "replacement_not_found",
                 "node_id_outside_node_file",
+                "node_in_reserved_folder",
                 "broken_link",
                 "missing_anchor",
                 "no_root_node",

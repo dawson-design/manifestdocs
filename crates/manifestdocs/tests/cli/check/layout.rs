@@ -212,8 +212,12 @@ fn never_treats_a_briefs_folder_as_a_node() {
     let run = fixture.check("");
     let tree = fixture.run("", &["tree"]);
 
-    assert_eq!(run.stdout, "1 node: no problems\n");
-    assert_eq!(run.code, 0);
+    assert_eq!(
+        run.stdout,
+        "briefs/briefs.md:2: error: node ID `fd-000002` under a `briefs/` folder: a folder named `briefs` is never a node, nor is any folder in it\n\
+         \n1 node: 1 error\n"
+    );
+    assert_eq!(run.code, 1);
     assert_eq!(tree.stdout, "Demo (fd-000001, draft)  demo.md\n");
 }
 
