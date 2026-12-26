@@ -1,6 +1,8 @@
 //! `manifestdocs stale`.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
 use std::process::Command;
 
 use serde_json::{Value, json};
@@ -480,6 +482,74 @@ fn reads_the_default_branch_from_another_repo() {
     assert_eq!(from_web.code, 0);
     assert!(from_docs.stdout.ends_with("1 open issue: 1 stale\n"));
     assert_eq!(from_docs.code, 1);
+}
+
+/// A folder holding a `git` that runs the real one, but that first moves `origin/main` in the
+/// repo in `folder` to `commit` when asked to resolve an `origin/` ref a second time, as a
+/// fetch between the two would.
+fn git_that_fetches(fixture: &Fixture, folder: &str, commit: &str) -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let real = std::env::split_paths(&path)
+        .map(|folder| folder.join("git"))
+        .find(|git| git.is_file())
+        .expect("git is on PATH");
+    let bin = fixture.path(".git/fetching-git");
+    let script = format!(
+        r#"#!/bin/sh
+case "$*" in
+  *'origin/'*'^{{commit}}'*)
+    if [ -e '{bin}/resolved' ]; then
+      '{real}' -C '{repo}' update-ref refs/remotes/origin/main {commit}
+    fi
+    touch '{bin}/resolved' ;;
+esac
+exec '{real}' "$@"
+"#,
+        bin = bin.display(),
+        real = real.display(),
+        repo = fixture.path(folder).display(),
+    );
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("git"), script).unwrap();
+    fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+/// A fetch while `stale` runs can move `origin/HEAD`, so the history it compares is the
+/// history of the commit whose tree it read.
+#[test]
+fn compares_the_history_of_the_commit_whose_tree_it_read() {
+    let mut files = files("docs/", "acme/docs#41", "");
+    files.push((
+        "web/.manifestdocs/config.yaml".into(),
+        "tree: ../docs\n".into(),
+    ));
+    let fixture = fixture("stale-fetch-between-reads", &files);
+    git(&fixture, "web", &["init", "-q"], FIRST);
+    git(&fixture, "docs", &["init", "-q", "-b", "main"], FIRST);
+    let first = publish(&fixture, "docs", FIRST);
+    edit_search(&fixture, "docs/", "acme/docs#41");
+    let later = commit(&fixture, "docs", LATER);
+    fixture.gh_search("github.com", "acme/docs", &[]);
+    let body = planned_against(&first);
+    let details = GhIssue {
+        title: "Recipe search",
+        body: &body,
+        ..GhIssue::default()
+    };
+    issue(&fixture, 41, details);
+    let folders = [
+        git_that_fetches(&fixture, "docs", &later),
+        fixture.gh_folder(),
+    ];
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(folders.into_iter().chain(std::env::split_paths(&path)));
+    let path = path.unwrap().into_string().unwrap();
+
+    let run = fixture.run_with("web", &["stale"], "", &[("PATH", &path)]);
+
+    assert_eq!(run.stdout, "1 open issue: none stale\n", "{}", run.stderr);
+    assert_eq!(run.code, 0);
 }
 
 #[test]

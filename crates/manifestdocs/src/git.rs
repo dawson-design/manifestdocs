@@ -230,9 +230,15 @@ const PATHSPEC_VARIABLES: [&str; 4] = [
 
 /// `git -C folder`, reading only that folder's repo. `GIT_NO_LAZY_FETCH` stops a partial
 /// clone fetching a missing object, so the tool never reaches the network.
+/// `GIT_OPTIONAL_LOCKS=0` stops `git status` writing a refreshed index under the index lock,
+/// which would fail a commit the author runs at the same moment.
 fn command(folder: &Path) -> Command {
     let mut command = Command::new("git");
-    command.arg("-C").arg(folder).env("GIT_NO_LAZY_FETCH", "1");
+    command
+        .arg("-C")
+        .arg(folder)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_OPTIONAL_LOCKS", "0");
     for name in REPO_VARIABLES.iter().chain(&PATHSPEC_VARIABLES) {
         command.env_remove(name);
     }

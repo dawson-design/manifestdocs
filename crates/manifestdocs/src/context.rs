@@ -155,14 +155,10 @@ fn version(docs: &Docs, linked: &[RepoPath]) -> DocsVersion {
             let files: Vec<PathBuf> = linked.iter().map(|doc| root.join(doc.as_str())).collect();
             git::version(&docs.roots.tree_root, &files)
         }
-        DocsSource::Commit {
-            reference,
-            commit,
-            date,
-        } => DocsVersion::Commit {
+        DocsSource::Commit { reference, commit } => DocsVersion::Commit {
             reference: reference.clone(),
-            commit: commit.clone(),
-            date: date.clone(),
+            commit: commit.short.clone(),
+            date: commit.date.clone(),
         },
     }
 }
