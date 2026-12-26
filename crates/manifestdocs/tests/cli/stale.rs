@@ -364,6 +364,50 @@ fn checks_sub_issues_and_issues_that_name_the_node_in_a_feature_line() {
     assert_eq!(run.code, 1);
 }
 
+/// `stale` doesn't use an issue's parent, so an issue whose parent GitHub can't return is
+/// compared, and so are its sub-issues.
+#[test]
+fn compares_an_issue_whose_parent_github_cant_return_and_its_sub_issues() {
+    let (fixture, first) = docs("stale-parent-error", "acme/docs#41", "");
+    edit_search(&fixture, "", "acme/docs#41");
+    let later = publish(&fixture, "", LATER);
+    let current = planned_against(&later);
+    let search = GhIssue {
+        title: "Recipe search",
+        body: &current,
+        parent: Some("acme/docs#1"),
+        sub_issues: &["acme/docs#58"],
+        ..GhIssue::default()
+    };
+    issue(&fixture, 41, search);
+    fixture.gh_field_error("github.com", "acme/docs#41", "parent");
+    let old = planned_against(&first);
+    let filters = GhIssue {
+        title: "Search filters",
+        body: &old,
+        parent: Some("acme/docs#41"),
+        ..GhIssue::default()
+    };
+    issue(&fixture, 58, filters);
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    assert_eq!(
+        run.stdout,
+        format!(
+            "acme/docs#58 Search filters\n  \
+             Search (fd-000002, draft)  search/search.md\n  \
+             changed in {} (2026-10-10) after its spec-ref {} (2026-10-01)\n    \
+             search/search.md (+1 -0)\n\
+             \n\
+             2 open issues: 1 stale\n",
+            short(&fixture, "", &later),
+            short(&fixture, "", &first)
+        )
+    );
+    assert_eq!(run.code, 1);
+}
+
 #[test]
 fn applies_a_sub_issue_that_a_deeper_node_lists_to_that_node() {
     let (fixture, first) = docs("stale-deeper", "acme/docs#41", "acme/docs#58");
