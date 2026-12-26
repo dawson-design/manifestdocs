@@ -213,6 +213,23 @@ impl Fixture {
         );
     }
 
+    /// Has the fake `gh` answer `issue` on `host` with `field`, such as `subIssues`, as `null`
+    /// and a GraphQL error at its path, as GitHub returns a field it couldn't read. Write the
+    /// issue with `gh_issue_with` first.
+    pub fn gh_field_error(&self, host: &str, issue: &str, field: &str) {
+        let (repo, number) = issue.split_once('#').expect("an issue reference");
+        let file = format!("issues/{host}/{repo}/{number}.json");
+        let text = fs::read_to_string(self.fake_gh().join(&file)).expect("the issue exists");
+        let mut answer: serde_json::Value = serde_json::from_str(&text).expect("the issue is JSON");
+        answer[field] = serde_json::Value::Null;
+        self.write_gh(&file, &answer.to_string());
+        let path = format!(r#"["repository","i{number}",{}]"#, json(field));
+        let error = format!(
+            r#"{{"type":"FORBIDDEN","path":{path},"message":"Resource not accessible by integration"}}"#
+        );
+        self.write_gh(&format!("issues/{host}/{repo}/{number}.errors"), &error);
+    }
+
     /// Has the fake `gh` answer the page of `issue`'s sub-issues after `cursor` on `host` as if
     /// another page followed it at the same cursor, as a broken answer could.
     pub fn gh_repeat_sub_issue_cursor(&self, host: &str, issue: &str, cursor: &str) {
