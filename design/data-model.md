@@ -233,7 +233,7 @@ enum GhError { Missing, Unauthenticated { host: Host }, Failed(String) }
 struct IssueKey(String);                                   // an IssueRef compared without case
 type Fetched = BTreeMap<IssueKey, Result<Issue, Unreadable>>;
 type Parents = BTreeMap<IssueKey, Option<IssueRef>>;       // each parent's parent, up to the top
-type Takeovers<'a> = BTreeMap<IssueKey, &'a Entry>;        // issues deeper nodes list, and the node
+type Takeovers<'a> = BTreeMap<IssueKey, &'a Entry>;        // issues deeper nodes list, even with frontmatter errors, and the node
 struct WorkEntry<'a> {
     reference: Option<&'a IssueRef>,                       // `None` for a sub-issue GitHub couldn't return
     issue: Result<&'a Issue, &'a Unreadable>,

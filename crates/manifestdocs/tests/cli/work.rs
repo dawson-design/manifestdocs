@@ -306,6 +306,53 @@ fn leaves_a_sub_issue_to_the_deeper_node_that_lists_it() {
 }
 
 #[test]
+fn leaves_a_sub_issue_to_a_deeper_node_with_frontmatter_errors() {
+    let broken = "---\nid: fd-000003\ntitle: Search\nstatus: draft\nsummary: \"S.\"\nwork: [acme/cookbook-docs#58]\n---\n";
+    let fixture = Fixture::new(
+        "work-deeper-broken",
+        &[
+            ("manifestdocs.yaml", GITHUB),
+            ("demo.md", &node("fd-000001", "Demo")),
+            (
+                "recipes/recipes.md",
+                &feature("fd-000002", "Recipes", "acme/cookbook-docs#41"),
+            ),
+            ("recipes/search/search.md", broken),
+        ],
+    );
+    issue(
+        &fixture,
+        "acme/cookbook-docs#41",
+        GhIssue {
+            title: "Recipes",
+            sub_issues: &["acme/cookbook-docs#58"],
+            ..GhIssue::default()
+        },
+    );
+    issue(
+        &fixture,
+        "acme/cookbook-docs#58",
+        GhIssue {
+            title: "Search",
+            parent: Some("acme/cookbook-docs#41"),
+            sub_issues: &["acme/cookbook-docs#60"],
+            ..GhIssue::default()
+        },
+    );
+    fixture.gh_issue("github.com", "acme/cookbook-docs#60");
+
+    let run = fixture.run_with_gh("", &["work", "fd-000002"]);
+
+    assert_eq!(
+        run.stdout,
+        "Recipes (fd-000002, draft)\n\
+         - acme/cookbook-docs#41 Recipes (open, 0 of 1 done)\n  \
+           - #58 Search (open), listed by search (fd-000003)\n"
+    );
+    assert_eq!(run.code, 0);
+}
+
+#[test]
 fn counts_closed_sub_issues_as_done() {
     let fixture = tree("work-counts", "acme/cookbook-docs#41");
     issue(

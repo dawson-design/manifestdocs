@@ -45,7 +45,7 @@ pub fn run(arg: &str, json: bool, reference: Option<&str>) -> Result<ExitCode> {
             return Ok(ExitCode::from(1));
         }
     };
-    let takeovers = takeovers(&tree, entry, node);
+    let takeovers = takeovers(&tree, &snapshot, entry);
     let fetched = gh::fetch_hierarchy(&github.host, &node.work, &takeovers, gh::Fields::Work)?;
     let parents = gh::fetch_parents(&github.host, &top_parents(&node.work, &fetched))?;
     let github = GitHubWork {
