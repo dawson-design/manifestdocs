@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
+use std::mem;
 use std::process::Command;
+use std::time::Duration;
 
 use manifestdocs_core::refs::{Host, IssueRef, RepoRef};
 use manifestdocs_core::work::{
@@ -12,12 +14,19 @@ use manifestdocs_core::work::{
 };
 use serde_json::{Value, json};
 
+use crate::process::{self, RunError};
+
 #[derive(Debug)]
 pub enum GhError {
     Missing,
     Unauthenticated { host: Host },
+    TimedOut,
     Failed(String),
 }
+
+/// How long one `gh` request may take. GitHub ends a GraphQL query after 10 seconds, so only
+/// a stalled network or `gh` reaches this.
+const LIMIT: Duration = Duration::from_secs(120);
 
 /// Whether `gh` can read one issue.
 #[derive(Debug, PartialEq, Eq)]
@@ -37,7 +46,7 @@ const AUTH_REQUIRED: i32 = 4;
 
 const SEARCH_QUERY: &str = "query($q: String!, $cursor: String) { \
     search(query: $q, type: ISSUE, first: 100, after: $cursor) { \
-    issueCount pageInfo { hasNextPage endCursor } nodes { ... on Issue { number body } } } }";
+    issueCount pageInfo { hasNextPage endCursor } nodes { ... on Issue { number body createdAt } } } }";
 
 /// Asks whether each of `numbers` is an issue in `repo` that `gh` can read, in batches of
 /// up to 100 issues per query. With `bodies`, the same query reads each issue's body. An
@@ -58,28 +67,27 @@ pub fn lookup_issues(
     Ok(lookups)
 }
 
+/// Each issue's lookup in a batch's answer, read as `read_aliases` reads it, with one
+/// difference: an error on the repo that isn't NOT_FOUND, such as FORBIDDEN, fails the batch
+/// instead of each issue, so `check` skips the repo's work items with one note.
 fn read_lookups(response: &Value, numbers: &[u64]) -> Result<Vec<(u64, Lookup)>, String> {
     let repository = response.pointer("/data/repository").unwrap_or(&Value::Null);
-    if repository.is_null() {
-        return match error_at(response, &["repository"]) {
-            Some((true, _)) => Ok(numbers.iter().map(|n| (*n, Lookup::NotFound)).collect()),
-            Some((false, message)) => Err(message),
-            None => Err(first_error(response)),
-        };
+    if let (true, Some((false, message))) =
+        (repository.is_null(), error_at(response, &["repository"]))
+    {
+        return Err(message);
     }
-    let lookup = |number: u64| {
-        let alias = format!("i{number}");
-        if let Some(issue) = repository.get(&alias).filter(|issue| issue.is_object()) {
-            let body = issue.get("body").and_then(Value::as_str);
-            return Lookup::Found(body.map(str::to_owned));
-        }
-        match error_at(response, &["repository", &alias]) {
-            Some((true, _)) => Lookup::NotFound,
-            Some((false, message)) => Lookup::Failed(message),
-            None => Lookup::Failed("no answer from `gh`".into()),
-        }
+    let body = |issue: &Value, _: &str| {
+        let body = issue.get("body").and_then(Value::as_str);
+        Some(body.map(str::to_owned))
     };
-    Ok(numbers.iter().map(|n| (*n, lookup(*n))).collect())
+    let answers = read_aliases(response, numbers, body)?;
+    let lookup = |answer| match answer {
+        Answer::Found(body) => Lookup::Found(body),
+        Answer::NotFound => Lookup::NotFound,
+        Answer::Failed(message) => Lookup::Failed(message),
+    };
+    Ok(answers.into_iter().map(|(n, a)| (n, lookup(a))).collect())
 }
 
 /// Whether the GraphQL error at `path` is NOT_FOUND, and its message.
@@ -107,22 +115,73 @@ fn message(error: &Value) -> String {
     message.unwrap_or("unknown GraphQL error").to_owned()
 }
 
-/// What a search of one repo found.
-#[derive(Debug, Default)]
-pub struct SearchResults {
-    pub issues: Vec<IssueBody>,
-    /// How many results were read. GitHub search returns at most 1,000.
-    pub read: u64,
-    /// How many results GitHub counted.
-    pub total: u64,
+/// Every issue in `repo` whose body has the phrase `feature: fd-`, each once, oldest first.
+/// GitHub search returns at most 1,000 results, so when a search counts more than it read,
+/// another search reads on from the last result's creation time. Search ignores the
+/// punctuation, so the caller parses each body for the `feature:` line itself.
+pub fn search_issues(host: &Host, repo: &RepoRef) -> Result<Vec<IssueBody>, GhError> {
+    let mut issues = Vec::new();
+    let mut numbers = BTreeSet::new();
+    let mut from: Option<String> = None;
+    let mut starts = BTreeSet::new();
+    loop {
+        let mut window = search_window(host, repo, from.as_deref())?;
+        let found = mem::take(&mut window.issues).into_iter();
+        issues.extend(found.filter(|found| numbers.insert(found.issue.number())));
+        if window.read >= window.total {
+            return Ok(issues);
+        }
+        // A search from a time already searched from would read the same results forever.
+        match &window.last_created {
+            Some(next) if starts.insert(next.clone()) => from = Some(next.clone()),
+            _ => return Err(GhError::Failed(stuck(&window, from.as_deref()))),
+        }
+    }
 }
 
-/// Every issue in `repo` whose body has the phrase `feature: fd-`, read page by page, oldest
-/// first so pages don't shift while they're read. Search ignores the punctuation, so the
-/// caller parses each body for the `feature:` line itself.
-pub fn search_issues(host: &Host, repo: &RepoRef) -> Result<SearchResults, GhError> {
-    let q = format!("repo:{repo} is:issue in:body \"feature: fd-\" sort:created-asc");
-    let mut results = SearchResults::default();
+/// What one search read, page by page: the issues, how many results it read and GitHub
+/// counted, and when the last result was created.
+#[derive(Default)]
+struct Window {
+    issues: Vec<IssueBody>,
+    read: u64,
+    total: u64,
+    last_created: Option<String>,
+}
+
+impl Window {
+    /// Adds one page of results.
+    fn add(&mut self, repo: &RepoRef, page: &Value) {
+        let nodes = page.get("nodes").and_then(Value::as_array);
+        let nodes = nodes.map_or(&[][..], Vec::as_slice);
+        self.read += nodes.len() as u64;
+        self.total = page.get("issueCount").and_then(Value::as_u64).unwrap_or(0);
+        self.issues.extend(issue_bodies(repo, nodes));
+        let created = nodes
+            .iter()
+            .rev()
+            .find_map(|node| node.get("createdAt")?.as_str());
+        self.last_created = created.map(str::to_owned).or(self.last_created.take());
+    }
+}
+
+/// Why a search can't read on past GitHub's limit, for `window`, searched from `from`.
+fn stuck(window: &Window, from: Option<&str>) -> String {
+    let created = from.map_or(String::new(), |from| {
+        format!(" created at or after `{from}`")
+    });
+    format!(
+        "GitHub search stopped at {} of {} issues{created}, with no new creation time to search from",
+        window.read, window.total
+    )
+}
+
+/// One search of `repo`, for the issues created at or after `from` when it's given, read page
+/// by page, oldest first so pages don't shift while they're read.
+fn search_window(host: &Host, repo: &RepoRef, from: Option<&str>) -> Result<Window, GhError> {
+    let created = from.map_or(String::new(), |from| format!(" created:>={from}"));
+    let q = format!("repo:{repo} is:issue in:body \"feature: fd-\"{created} sort:created-asc");
+    let mut window = Window::default();
     let mut cursor: Option<String> = None;
     let mut seen = BTreeSet::new();
     loop {
@@ -130,14 +189,10 @@ pub fn search_issues(host: &Host, repo: &RepoRef) -> Result<SearchResults, GhErr
         fields.extend(cursor.as_deref().map(|cursor| ("cursor", cursor)));
         let response = graphql(host, &fields)?;
         let page = search_page(&response).map_err(GhError::Failed)?;
-        let nodes = page.get("nodes").and_then(Value::as_array);
-        let nodes = nodes.map_or(&[][..], Vec::as_slice);
-        results.read += nodes.len() as u64;
-        results.total = page.get("issueCount").and_then(Value::as_u64).unwrap_or(0);
-        results.issues.extend(issue_bodies(repo, nodes));
+        window.add(repo, page);
         cursor = next_page(page);
         match &cursor {
-            None => return Ok(results),
+            None => return Ok(window),
             // A repeated cursor would read the same page forever.
             Some(next) if !seen.insert(next.clone()) => {
                 return Err(GhError::Failed(format!(
@@ -359,14 +414,18 @@ fn fetch_issues(
         let query = aliased_query(batch, "...issue");
         let query = format!("{query} {}", fragment(fields));
         let response = graphql(host, &repo_fields(&query, repo))?;
-        let read = |value: &Value, alias: &str| read_issue(value, alias, repo, &response);
+        let read = |value: &Value, alias: &str| match field_error(value, alias, &response) {
+            Some(message) => Some(Err(message)),
+            None => read_issue(value, alias, repo, &response).map(Ok),
+        };
         for (number, answer) in read_aliases(&response, batch, read).map_err(GhError::Failed)? {
             let taken = issue_ref(repo, number)
                 .is_some_and(|issue| takeovers.contains_key(&IssueKey::from(&issue)));
             let issue = match answer {
+                Answer::Found(Err(message)) => Err(Unreadable::Failed(message)),
                 // A deeper node takes its sub-issues, so only its first fetch is kept.
-                Answer::Found(read) if taken => Ok(read.0),
-                Answer::Found(read) => Ok(all_sub_issues(host, repo, number, read)?),
+                Answer::Found(Ok(read)) if taken => Ok(read.0),
+                Answer::Found(Ok(read)) => Ok(all_sub_issues(host, repo, number, read)?),
                 Answer::NotFound => Err(Unreadable::NotFound),
                 Answer::Failed(detail) => Err(Unreadable::Failed(detail)),
             };
@@ -473,6 +532,17 @@ fn read_issue(value: &Value, alias: &str, repo: &RepoRef, response: &Value) -> O
         text: issue_text(value),
     };
     Some(Read(issue, next_page(sub_issues)))
+}
+
+/// GitHub's message when it couldn't return the `subIssues` or `parent` of the issue at
+/// `alias`, which it sends as `null` with an error at that path. A `null` with no error is
+/// an issue with no sub-issues or no parent.
+fn field_error(value: &Value, alias: &str, response: &Value) -> Option<String> {
+    ["subIssues", "parent"].into_iter().find_map(|field| {
+        value.get(field).filter(|value| value.is_null())?;
+        let (_, message) = error_at(response, &["repository", alias, field])?;
+        Some(message)
+    })
 }
 
 /// The body and creation time, when the query asked for them.
@@ -590,9 +660,10 @@ fn graphql(host: &Host, fields: &[(&str, &str)]) -> Result<Value, GhError> {
     for (key, value) in fields {
         command.args(["-f", &format!("{key}={value}")]);
     }
-    let output = command.output().map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound => GhError::Missing,
-        _ => GhError::Failed(format!("can't run `gh`: {error}")),
+    let output = process::output_within(&mut command, LIMIT).map_err(|error| match error {
+        RunError::TimedOut => GhError::TimedOut,
+        RunError::Io(error) if error.kind() == io::ErrorKind::NotFound => GhError::Missing,
+        RunError::Io(error) => GhError::Failed(format!("can't run `gh`: {error}")),
     })?;
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
     // A host with no stored token gets an anonymous request, which GitHub refuses with 401.
@@ -621,6 +692,11 @@ impl fmt::Display for GhError {
             Self::Unauthenticated { host } => write!(
                 f,
                 "`gh` isn't logged in to {host}; run `gh auth login --hostname {host}`"
+            ),
+            Self::TimedOut => write!(
+                f,
+                "`gh api graphql` didn't finish within {}, so it was stopped",
+                process::spoken(LIMIT)
             ),
             Self::Failed(detail) => write!(f, "`gh` failed: {detail}"),
         }
@@ -666,6 +742,13 @@ mod tests {
     fn fails_the_batch_when_the_answer_has_no_repository() {
         let response = r#"{"errors":[{"type":"RATE_LIMITED","message":"slow down"}]}"#;
         assert_eq!(lookups(response, &[1]), Err("slow down".into()));
+    }
+
+    #[test]
+    fn fails_the_batch_when_gh_cant_access_the_repo() {
+        let response = r#"{"data":{"repository":null},
+            "errors":[{"type":"FORBIDDEN","path":["repository"],"message":"needs SAML"}]}"#;
+        assert_eq!(lookups(response, &[1, 2]), Err("needs SAML".into()));
     }
 
     #[test]
@@ -730,6 +813,14 @@ mod tests {
                     created_at: "2026-10-01T09:30:00Z".into(),
                 }),
             }
+        );
+    }
+
+    #[test]
+    fn names_the_request_and_the_limit_when_gh_runs_too_long() {
+        assert_eq!(
+            GhError::TimedOut.to_string(),
+            "`gh api graphql` didn't finish within 2 minutes, so it was stopped"
         );
     }
 

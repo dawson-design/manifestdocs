@@ -397,6 +397,32 @@ fn heads_the_context_with_the_docs_branch_commit_and_changes() {
     );
 }
 
+/// `git status` refreshes a stale index and writes it back under the index lock, which would
+/// fail an author's commit run at the same moment.
+#[test]
+fn leaves_the_index_alone_when_it_reads_the_docs_changes() {
+    let fixture = cookbook("context-git-index", ENGINE);
+    git(&fixture, &["init", "-q", "-b", "main"]);
+    git(&fixture, &["add", "-A"]);
+    git(&fixture, &["commit", "-q", "-m", "Add the cookbook"]);
+    // A new modified time with the same text leaves the index's copy of the file's stat stale.
+    let glossary = fs::File::options()
+        .write(true)
+        .open(fixture.path("docs/glossary.md"))
+        .unwrap();
+    let earlier = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1 << 30);
+    glossary.set_modified(earlier).unwrap();
+    let index = fs::read(fixture.path(".git/index")).unwrap();
+
+    let header = header(&fixture);
+
+    assert!(header.ends_with(", 2026-10-27)"), "{header}");
+    assert!(
+        fs::read(fixture.path(".git/index")).unwrap() == index,
+        "the index was rewritten"
+    );
+}
+
 #[test]
 fn warns_when_the_docs_clone_is_off_its_default_branch() {
     let fixture = cookbook("context-git-branch", ENGINE);

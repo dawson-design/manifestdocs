@@ -122,7 +122,7 @@ fn reads_a_repos_work_items_and_searches_with_read_only_queries() {
              -f owner=acme -f name=cookbook-docs",
             "api graphql --hostname github.com \
              -f query=query($q: String!, $cursor: String) { search(query: $q, type: ISSUE, first: 100, after: $cursor) { \
-             issueCount pageInfo { hasNextPage endCursor } nodes { ... on Issue { number body } } } } \
+             issueCount pageInfo { hasNextPage endCursor } nodes { ... on Issue { number body createdAt } } } } \
              -f q=repo:acme/cookbook-docs is:issue in:body \"feature: fd-\" sort:created-asc",
         ]
     );

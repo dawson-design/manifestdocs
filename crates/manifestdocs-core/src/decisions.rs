@@ -1,6 +1,7 @@
 //! `decisions`: a tree's records, grouped by the node whose `decisions/` folder holds them.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::iter;
 
 use crate::layout::records_folder;
@@ -29,17 +30,29 @@ pub fn grouped<'a>(
             outline.into_iter().map(|(_, entry)| entry).collect()
         }
     };
-    let groups = nodes.into_iter().map(|node| {
-        let owned = records.iter().filter(|record| {
-            let owner = owner(tree, &record.file);
-            owner.is_some_and(|owner| owner.file == node.file)
-        });
-        Group {
+    let owned = by_owner(tree, records);
+    let groups = nodes.into_iter().filter_map(|node| {
+        let records = owned.get(&node.file)?;
+        Some(Group {
             node,
-            records: newest_first(owned),
-        }
+            records: newest_first(records.iter().copied()),
+        })
     });
-    groups.filter(|group| !group.records.is_empty()).collect()
+    groups.collect()
+}
+
+// Finding an owner walks the folders, so each record's is found once rather than once per node.
+fn by_owner<'a>(
+    tree: &'a Tree,
+    records: &'a [ParsedRecord],
+) -> BTreeMap<&'a TreePath, Vec<&'a ParsedRecord>> {
+    let mut owned: BTreeMap<&TreePath, Vec<&ParsedRecord>> = BTreeMap::new();
+    for record in records {
+        if let Some(owner) = owner(tree, &record.file) {
+            owned.entry(&owner.file).or_default().push(record);
+        }
+    }
+    owned
 }
 
 /// The nearest node at or above the folder that holds `file`'s `decisions/` folder.

@@ -9,6 +9,7 @@ summary: "Validates a tree, its decision records and its decision briefs, so `ch
 
 `mfd check` exits non-zero on errors so it can gate CI on the docs repo. With `--strict`, warnings fail it too, for a team that wants CI to hold the tree to them, such as the node size limit. The gate blocks merges only when the docs repo's branch rules require the check.
 
+- Every Markdown file in the tree is UTF-8 text. One that isn't, such as a file saved as UTF-16, is an error, and the rest of the tree is still checked.
 - Every node has valid frontmatter, a unique ID, and a double-quoted `title` and `summary`.
 - Every reference and link resolves: node IDs, `superseded_by`, and local Markdown links and their anchors in node bodies and supporting docs.
 - Superseded nodes name a replacement that exists and isn't the node itself.

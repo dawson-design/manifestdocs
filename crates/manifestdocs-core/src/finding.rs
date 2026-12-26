@@ -45,6 +45,8 @@ pub enum Field {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Problem {
+    /// A Markdown file `check` reads whose bytes aren't UTF-8, so nothing in it is checked.
+    NotUtf8,
     UnparsableFrontmatter(String),
     MissingField(Field),
     EmptyField(Field),
@@ -170,7 +172,8 @@ impl Problem {
             | Self::QuestionWithoutRecommendation(_)
             | Self::UnknownFact(_)
             | Self::BriefTopicMismatch { .. } => Severity::Warning,
-            Self::UnparsableFrontmatter(_)
+            Self::NotUtf8
+            | Self::UnparsableFrontmatter(_)
             | Self::MissingField(_)
             | Self::EmptyField(_)
             | Self::UnquotedField(_)
@@ -215,6 +218,7 @@ impl Problem {
     /// The variant's name in snake case, which names the problem in JSON output.
     pub fn code(&self) -> &'static str {
         match self {
+            Self::NotUtf8 => "not_utf8",
             Self::UnparsableFrontmatter(_) => "unparsable_frontmatter",
             Self::MissingField(_) => "missing_field",
             Self::EmptyField(_) => "empty_field",
@@ -332,6 +336,9 @@ impl fmt::Display for Severity {
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NotUtf8 => {
+                f.write_str("file isn't UTF-8 text, so it wasn't checked; save it as UTF-8")
+            }
             Self::UnparsableFrontmatter(detail) => {
                 write!(f, "frontmatter isn't valid YAML: {detail}")
             }
@@ -513,6 +520,7 @@ mod tests {
         let issue = || IssueRef::parse("acme/docs#1").expect("a valid issue reference");
         let question = || QuestionId::parse("D1").expect("a valid question ID");
         let problems = [
+            Problem::NotUtf8,
             Problem::UnparsableFrontmatter(text()),
             Problem::MissingField(Field::Id),
             Problem::EmptyField(Field::Title),
@@ -597,6 +605,7 @@ mod tests {
         assert_eq!(
             codes,
             [
+                "not_utf8",
                 "unparsable_frontmatter",
                 "missing_field",
                 "empty_field",

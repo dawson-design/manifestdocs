@@ -134,15 +134,7 @@ fn check_work(
 fn search(host: &Host, links: &WorkLinks, answers: &mut GitHubAnswers) -> GhResult {
     for repo in &links.searched_repos {
         match gh::search_issues(host, repo) {
-            Ok(found) => {
-                if found.total > found.read {
-                    eprintln!(
-                        "note: the search of `{repo}` for `feature:` lines stopped at {} of {} issues, since GitHub search returns at most 1,000",
-                        found.read, found.total
-                    );
-                }
-                answers.searched.extend(found.issues);
-            }
+            Ok(found) => answers.searched.extend(found),
             Err(GhError::Failed(detail)) => eprintln!(
                 "note: skipped searching `{repo}` for `feature:` lines: `gh` failed: {detail}"
             ),

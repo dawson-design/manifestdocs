@@ -4,10 +4,18 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use manifestdocs_core::context::{Changes, DocsVersion};
+
+use crate::process::{self, RunError};
+
+/// How long one `git` command may take. The tool's reads take milliseconds in a docs clone,
+/// and `git status` well under a minute even in a large code repo, so only a stalled git or
+/// file system reaches this.
+const LIMIT: Duration = Duration::from_secs(600);
 
 /// The version of the working tree at `tree_root`. `changes` covers the tree's folder and
 /// `docs`, the files outside it that the context loads, and is `Unknown` when `git status`
@@ -48,11 +56,11 @@ pub fn version(tree_root: &Path, docs: &[PathBuf]) -> DocsVersion {
 /// isn't a repo counts as outside git, but a git that can't run, or that refuses the repo,
 /// such as for `safe.directory`, is an error.
 pub fn is_repo_root(folder: &Path) -> Result<bool> {
-    let output = command(folder)
+    let mut rev_parse = command(folder);
+    rev_parse
         .env("LC_ALL", "C")
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .context("can't run `git`")?;
+        .args(["rev-parse", "--show-toplevel"]);
+    let output = finish(&mut rev_parse, "rev-parse")?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         if stderr.contains("not a git repository") {
@@ -142,7 +150,9 @@ pub fn tracked(repo_root: &Path) -> Vec<String> {
     paths.map(str::to_owned).collect()
 }
 
-/// One `git cat-file --batch` process, which reads blobs one at a time.
+/// One `git cat-file --batch` process, which reads blobs one at a time. It has no time
+/// limit: it serves every read for the whole command, and a limit on one read would need a
+/// thread to parse its replies, since std can't time out a read from a pipe.
 pub struct Blobs {
     child: Child,
     input: Option<ChildStdin>,
@@ -167,17 +177,22 @@ impl Blobs {
         })
     }
 
-    /// The contents of blob `id`. After an error the process's output can be out of step,
-    /// so it reads nothing more.
+    /// The contents of blob `id`. A blob the clone lacks leaves the process's output in step,
+    /// so it reads on. After any other error the output can be out of step, so it reads
+    /// nothing more.
     pub fn read(&mut self, id: &str) -> Result<Vec<u8>> {
-        let contents = self.exchange(id);
-        if contents.is_err() {
-            self.input.take();
+        match self.exchange(id) {
+            Ok(Some(contents)) => Ok(contents),
+            Ok(None) => bail!("the clone doesn't have blob {id}, and manifestdocs never fetches"),
+            Err(error) => {
+                self.input.take();
+                Err(error)
+            }
         }
-        contents
     }
 
-    fn exchange(&mut self, id: &str) -> Result<Vec<u8>> {
+    /// The blob's contents, or `None` when git answers that the clone doesn't have it.
+    fn exchange(&mut self, id: &str) -> Result<Option<Vec<u8>>> {
         let input = self.input.as_mut().context("`git cat-file` has stopped")?;
         writeln!(input, "{id}")
             .and_then(|()| input.flush())
@@ -186,16 +201,14 @@ impl Blobs {
         self.output.read_line(&mut header)?;
         let size = match header.trim_end().split(' ').collect::<Vec<_>>()[..] {
             [_, "blob", size] => size.parse::<usize>()?,
-            [_, "missing"] => {
-                bail!("the clone doesn't have blob {id}, and manifestdocs never fetches")
-            }
+            [_, "missing"] => return Ok(None),
             _ => bail!("can't read blob {id}: {}", header.trim_end()),
         };
         // The contents, then a newline.
         let mut contents = vec![0; size + 1];
         self.output.read_exact(&mut contents)?;
         contents.truncate(size);
-        Ok(contents)
+        Ok(Some(contents))
     }
 }
 
@@ -230,9 +243,15 @@ const PATHSPEC_VARIABLES: [&str; 4] = [
 
 /// `git -C folder`, reading only that folder's repo. `GIT_NO_LAZY_FETCH` stops a partial
 /// clone fetching a missing object, so the tool never reaches the network.
+/// `GIT_OPTIONAL_LOCKS=0` stops `git status` writing a refreshed index under the index lock,
+/// which would fail a commit the author runs at the same moment.
 fn command(folder: &Path) -> Command {
     let mut command = Command::new("git");
-    command.arg("-C").arg(folder).env("GIT_NO_LAZY_FETCH", "1");
+    command
+        .arg("-C")
+        .arg(folder)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_OPTIONAL_LOCKS", "0");
     for name in REPO_VARIABLES.iter().chain(&PATHSPEC_VARIABLES) {
         command.env_remove(name);
     }
@@ -307,8 +326,7 @@ pub fn commit_before(clone: &Path, head: &str, time: &str) -> Result<Option<Comm
 /// Whether commit `ancestor` is in `head`'s history, `head` included. Both are commit IDs.
 pub fn is_ancestor(clone: &Path, ancestor: &str, head: &str) -> Result<bool> {
     let args = ["merge-base", "--is-ancestor", ancestor, head];
-    let output = command(clone).args(args).output();
-    let output = output.context("can't run `git`")?;
+    let output = finish(command(clone).args(args), args[0])?;
     // `--is-ancestor` exits 1 for "no" and higher for an error.
     match output.status.code() {
         Some(0) => Ok(true),
@@ -420,8 +438,7 @@ fn run(folder: &Path, args: &[&str]) -> Result<String> {
 }
 
 fn run_bytes(folder: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let output = command(folder).args(args).output();
-    let output = output.context("can't run `git`")?;
+    let output = finish(command(folder).args(args), args[0])?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         bail!("`git {}` failed: {}", args[0], stderr.trim());
@@ -435,10 +452,33 @@ fn git(folder: &Path, args: &[&str]) -> Option<String> {
     Some(stdout.trim().to_owned())
 }
 
-/// `git`'s output, or `None` when it fails or isn't installed.
+/// `git`'s output, or `None` when it fails or isn't installed. One that runs past `LIMIT`
+/// fails too, and a note names it, since the caller can say only that git failed.
 fn output(folder: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let output = command(folder).args(args).output().ok()?;
+    let output = match process::output_within(command(folder).args(args), LIMIT) {
+        Ok(output) => output,
+        Err(RunError::TimedOut) => {
+            eprintln!("note: {}", timed_out(args[0]));
+            return None;
+        }
+        Err(RunError::Io(_)) => return None,
+    };
     output.status.success().then_some(output.stdout)
+}
+
+/// Runs `git`, set up by `command` to run `subcommand`, to completion. Fails when it can't
+/// run, or when it runs past `LIMIT`.
+fn finish(git: &mut Command, subcommand: &str) -> Result<Output> {
+    process::output_within(git, LIMIT).map_err(|error| match error {
+        RunError::Io(error) => anyhow!(error).context("can't run `git`"),
+        RunError::TimedOut => anyhow!(timed_out(subcommand)),
+    })
+}
+
+/// The message for a `git` subcommand stopped at `LIMIT`.
+fn timed_out(subcommand: &str) -> String {
+    let limit = process::spoken(LIMIT);
+    format!("`git {subcommand}` didn't finish within {limit}, so it was stopped")
 }
 
 #[cfg(test)]
@@ -545,6 +585,34 @@ mod tests {
         assert_eq!(before("2026-10-02T12:00:00Z"), Some(first));
         assert_eq!(before("2026-10-04T00:00:00Z"), Some(second));
         assert_eq!(before("2026-09-01T00:00:00Z"), None);
+    }
+
+    #[test]
+    fn names_the_subcommand_and_the_limit_when_git_runs_too_long() {
+        assert_eq!(
+            timed_out("status"),
+            "`git status` didn't finish within 10 minutes, so it was stopped"
+        );
+    }
+
+    #[test]
+    fn reads_on_after_a_blob_the_clone_lacks() {
+        let repo = Repo::new("blobs");
+        repo.write("a.md", b"1\n");
+        let date = "2026-10-01T10:00:00Z";
+        let commit = repo.commit(date);
+        let blob = repo.git(&["rev-parse", &format!("{commit}:a.md")], date);
+        let missing = "0123456789abcdef0123456789abcdef01234567";
+        let mut blobs = Blobs::open(&repo.0).unwrap();
+
+        let lacked = blobs.read(missing).unwrap_err().to_string();
+        let found = blobs.read(&blob).unwrap();
+
+        assert_eq!(
+            lacked,
+            format!("the clone doesn't have blob {missing}, and manifestdocs never fetches")
+        );
+        assert_eq!(found, b"1\n");
     }
 
     #[test]

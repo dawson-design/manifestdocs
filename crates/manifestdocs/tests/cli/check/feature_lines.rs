@@ -171,18 +171,22 @@ fn warns_once_about_an_issue_the_search_returns_twice() {
 }
 
 #[test]
-fn notes_a_search_cut_short_by_githubs_limit() {
-    let fixture = tree("feature-cut-short", "");
-    let issue = [(7, "feature: fd-abcdef")];
-    fixture.gh_search_page("github.com", "acme/cookbook-docs", None, &issue, None, 1500);
+fn reads_search_results_past_githubs_limit() {
+    let fixture = tree("feature-past-limit", "");
+    let repo = "acme/cookbook-docs";
+    // GitHub stops at its limit, here 1 of 2, so a search from #3's creation reads the rest.
+    let found = [(3, "feature: fd-000002", "2026-10-01T09:30:00Z")];
+    fixture.gh_search_window("github.com", repo, None, &found, 2);
+    let rest = [
+        (3, "feature: fd-000002", "2026-10-01T09:30:00Z"),
+        (7, "feature: fd-abcdef", "2026-10-02T09:30:00Z"),
+    ];
+    fixture.gh_search_window("github.com", repo, Some("2026-10-01T09:30:00Z"), &rest, 2);
 
     let run = fixture.run_with_gh("", &["check"]);
 
     assert_eq!(run.stdout, UNKNOWN_7);
-    assert_eq!(
-        run.stderr,
-        "note: the search of `acme/cookbook-docs` for `feature:` lines stopped at 1 of 1500 issues, since GitHub search returns at most 1,000\n"
-    );
+    assert_eq!(run.stderr, "");
 }
 
 #[test]

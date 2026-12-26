@@ -1,5 +1,6 @@
 use std::fs;
 
+use crate::docs_source::git;
 use crate::support::{Fixture, node};
 
 #[test]
@@ -90,16 +91,69 @@ fn stops_looking_for_the_tree_at_a_worktree_git_file() {
     assert_eq!(run.code, 2);
 }
 
+/// The message `check` gives a Markdown file that isn't UTF-8.
+const NOT_UTF8: &str = "error: file isn't UTF-8 text, so it wasn't checked; save it as UTF-8";
+
+/// A tree with `bad.md`, which is UTF-16, and a root node whose body has a broken link and a
+/// link to a heading in `bad.md`, which can't be checked.
+fn not_utf8(name: &str) -> Fixture {
+    let links = "[gone](gone.md)\n[bad](bad.md#intro)\n";
+    let root = format!("{}{links}", node("fd-000001", "Demo"));
+    let fixture = Fixture::new(
+        name,
+        &[("manifestdocs.yaml", "name: demo\n"), ("demo.md", &root)],
+    );
+    fs::write(fixture.path("bad.md"), [0xff, 0xfe, b'#', 0]).expect("write a fixture file");
+    fixture
+}
+
+/// What `check` prints for the tree `not_utf8` writes.
+fn not_utf8_report() -> String {
+    format!("bad.md: {NOT_UTF8}\ndemo.md:9: error: broken link `gone.md`\n\n1 node: 2 errors\n")
+}
+
 #[test]
-fn fails_on_markdown_that_isnt_utf8() {
-    let fixture = Fixture::new("not-utf8", &[("manifestdocs.yaml", "name: demo\n")]);
-    fs::write(fixture.path("bad.md"), [0xff, 0xfe, b'#']).expect("write a fixture file");
+fn reports_markdown_that_isnt_utf8_and_checks_the_rest() {
+    let fixture = not_utf8("not-utf8");
 
     let run = fixture.check("");
 
+    assert_eq!(run.stdout, not_utf8_report());
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.code, 1);
+}
+
+#[test]
+fn reports_markdown_that_isnt_utf8_in_the_ref_given() {
+    let fixture = not_utf8("not-utf8-ref");
+    git(&fixture, "", &["init", "-q"]);
+    git(&fixture, "", &["add", "-A"]);
+    git(&fixture, "", &["commit", "-q", "-m", "Add the docs"]);
+    fs::remove_file(fixture.path("bad.md")).expect("remove a fixture file");
+
+    let run = fixture.run("", &["check", "--ref", "main"]);
+
+    assert_eq!(run.stdout, not_utf8_report());
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.code, 1);
+}
+
+/// Only a file that isn't UTF-8 is a finding. A blob a partial clone lacks still stops `check`.
+#[test]
+fn fails_with_exit_2_when_the_ref_lacks_a_markdown_file() {
+    let fixture = not_utf8("not-utf8-missing-blob");
+    git(&fixture, "", &["init", "-q"]);
+    git(&fixture, "", &["add", "-A"]);
+    git(&fixture, "", &["commit", "-q", "-m", "Add the docs"]);
+    let blob = git(&fixture, "", &["rev-parse", "main:demo.md"]);
+    let object = format!(".git/objects/{}/{}", &blob[..2], &blob[2..]);
+    fs::remove_file(fixture.path(&object)).expect("remove a blob");
+
+    let run = fixture.run("", &["check", "--ref", "main"]);
+
     assert!(
         run.stderr
-            .starts_with("error: can't read bad.md as UTF-8 text"),
+            .starts_with("error: can't read demo.md in `main` @ "),
         "{}",
         run.stderr
     );
