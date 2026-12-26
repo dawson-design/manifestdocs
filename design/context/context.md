@@ -17,7 +17,7 @@ For a node rather than an issue, the header names the node's ID, as in `# Contex
 
 ## Open briefs
 
-An open [decision brief](../decision-briefs/decision-briefs.md) on the target node or an ancestor takes one line: its ID, round and title, then each question that no record answers yet. Its options, evidence and recommendation stay out, so an agent learns that a question is waiting on a person without being steered to an answer. Decided, withdrawn and superseded briefs are left out, because their records carry the outcome. A decision answered from a brief ends with `From br-4c9e21a#D1.`, so an agent can open the brief for the evidence behind it.
+An open [decision brief](../decision-briefs/decision-briefs.md) on the target node or an ancestor takes one line: its ID, round and title, then each question that no accepted record answers yet. Its options, evidence and recommendation stay out, so an agent learns that a question is waiting on a person without being steered to an answer. Decided, withdrawn and superseded briefs are left out, because their records carry the outcome. A decision answered from a brief ends with `From br-4c9e21a#D1.`, so an agent can open the brief for the evidence behind it.
 
 ## Example
 

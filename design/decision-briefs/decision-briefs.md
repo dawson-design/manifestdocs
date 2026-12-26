@@ -194,7 +194,7 @@ Each record drafted from a brief SHALL name the brief and question it answers.
 `context` SHALL list each open brief on the target node and its ancestors, with its undecided questions, and SHALL NOT include their options.
 
 #### Scenario: Open question
-- WHEN a node has an open brief whose D1 has no record
+- WHEN a node has an open brief whose D1 has no accepted record
 - THEN the node's context lists the brief with D1's question, and an agent planning the node sees it's waiting on a decision
 
 ## Later

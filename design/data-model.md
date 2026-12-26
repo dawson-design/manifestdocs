@@ -256,7 +256,7 @@ struct ParsedBrief {
 //   NodeInReservedFolder { id: NodeId, folder: String },   // a node ID under a `decisions/` or `briefs/` folder, named `folder`
 //   BriefTopicMismatch { folder: String },          // warning
 //   QuestionWithoutRecommendation(QuestionId),      // warning
-//   DecidedQuestionUnrecorded(QuestionId),          // warning: a `decided` brief's question has no record
+//   DecidedQuestionUnrecorded(QuestionId),          // warning: a `decided` brief's question has no accepted record
 //   UnknownFact(String),                            // warning, as an unknown frontmatter field is
 //   BriefRenderStale,                               // warning: `index.html` came from another `brief.md` or page app
 // Field gains Round; MissingField, EmptyField, UnquotedField and WrongType cover the brief fields.
@@ -294,7 +294,7 @@ enum Answer { Pick(Vec<OptionId>), PickWithChanges(OptionId, String), Other(Stri
 ```
 
 - Each `html` field comes from the binary's renderer, never the app, with raw HTML shown as text.
-- A question with a record isn't counted in the answer block's `Answered: n of m` and isn't in the block. The block ends with `General notes:` lines only when the engineer wrote some.
+- A question with an accepted record isn't counted in the answer block's `Answered: n of m` and isn't in the block. The block ends with `General notes:` lines only when the engineer wrote some.
 
 ## Where the tree is read from (M2)
 
