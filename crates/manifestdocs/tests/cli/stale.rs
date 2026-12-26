@@ -364,6 +364,50 @@ fn checks_sub_issues_and_issues_that_name_the_node_in_a_feature_line() {
     assert_eq!(run.code, 1);
 }
 
+/// `stale` doesn't use an issue's parent, so an issue whose parent GitHub can't return is
+/// compared, and so are its sub-issues.
+#[test]
+fn compares_an_issue_whose_parent_github_cant_return_and_its_sub_issues() {
+    let (fixture, first) = docs("stale-parent-error", "acme/docs#41", "");
+    edit_search(&fixture, "", "acme/docs#41");
+    let later = publish(&fixture, "", LATER);
+    let current = planned_against(&later);
+    let search = GhIssue {
+        title: "Recipe search",
+        body: &current,
+        parent: Some("acme/docs#1"),
+        sub_issues: &["acme/docs#58"],
+        ..GhIssue::default()
+    };
+    issue(&fixture, 41, search);
+    fixture.gh_field_error("github.com", "acme/docs#41", "parent");
+    let old = planned_against(&first);
+    let filters = GhIssue {
+        title: "Search filters",
+        body: &old,
+        parent: Some("acme/docs#41"),
+        ..GhIssue::default()
+    };
+    issue(&fixture, 58, filters);
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    assert_eq!(
+        run.stdout,
+        format!(
+            "acme/docs#58 Search filters\n  \
+             Search (fd-000002, draft)  search/search.md\n  \
+             changed in {} (2026-10-10) after its spec-ref {} (2026-10-01)\n    \
+             search/search.md (+1 -0)\n\
+             \n\
+             2 open issues: 1 stale\n",
+            short(&fixture, "", &later),
+            short(&fixture, "", &first)
+        )
+    );
+    assert_eq!(run.code, 1);
+}
+
 #[test]
 fn applies_a_sub_issue_that_a_deeper_node_lists_to_that_node() {
     let (fixture, first) = docs("stale-deeper", "acme/docs#41", "acme/docs#58");
@@ -674,6 +718,39 @@ fn fails_when_an_issue_needs_the_default_branch_and_origin_head_is_unset() {
          set it with `git -C . remote set-head origin --auto`\n"
     );
     assert_eq!(run.code, 2);
+}
+
+/// An issue of a node with frontmatter errors is never compared, so its creation time doesn't
+/// need the default branch, and the other issues are still checked.
+#[test]
+fn needs_no_default_branch_for_an_issue_of_a_node_with_frontmatter_errors() {
+    let broken = "---\nid: fd-000003\ntitle: Filters\nstatus: draft\nsummary: \"S.\"\nwork: [acme/docs#58]\n---\n";
+    let mut files = files("", "acme/docs#41", "");
+    files.retain(|(path, _)| path != "search/filters/filters.md");
+    files.push(("search/filters/filters.md".to_owned(), broken.to_owned()));
+    let (fixture, first) = docs_with("stale-broken-no-origin-head", &files);
+    let unset = ["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"];
+    git(&fixture, "", &unset, FIRST);
+    planned_issue(&fixture, &first);
+    let details = GhIssue {
+        title: "Search filters",
+        ..GhIssue::default()
+    };
+    issue(&fixture, 58, details);
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    assert_eq!(
+        run.stdout,
+        "acme/docs#58 Search filters\n  \
+         filters (fd-000003, has problems)  search/filters/filters.md\n  \
+         can't check it: its node's frontmatter has errors: line 3: `title` must be double-quoted\n\
+         \n\
+         1 open issue: none stale, 1 not checked\n",
+        "{}",
+        run.stderr
+    );
+    assert_eq!(run.code, 1);
 }
 
 /// When each issue was created, for searches that read past GitHub's limit.

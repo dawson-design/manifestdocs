@@ -414,7 +414,7 @@ fn fetch_issues(
         let query = aliased_query(batch, "...issue");
         let query = format!("{query} {}", fragment(fields));
         let response = graphql(host, &repo_fields(&query, repo))?;
-        let read = |value: &Value, alias: &str| match field_error(value, alias, &response) {
+        let read = |value: &Value, alias: &str| match field_error(value, alias, &response, fields) {
             Some(message) => Some(Err(message)),
             None => read_issue(value, alias, repo, &response).map(Ok),
         };
@@ -534,11 +534,16 @@ fn read_issue(value: &Value, alias: &str, repo: &RepoRef, response: &Value) -> O
     Some(Read(issue, next_page(sub_issues)))
 }
 
-/// GitHub's message when it couldn't return the `subIssues` or `parent` of the issue at
-/// `alias`, which it sends as `null` with an error at that path. A `null` with no error is
-/// an issue with no sub-issues or no parent.
-fn field_error(value: &Value, alias: &str, response: &Value) -> Option<String> {
-    ["subIssues", "parent"].into_iter().find_map(|field| {
+/// GitHub's message when it couldn't return a link of the issue at `alias` that the command
+/// needs, which it sends as `null` with an error at that path. A `null` with no error is an
+/// issue with no sub-issues or no parent. `work` shows the parents, so it needs `parent`. For
+/// `context` a parent it can't read ends the walk up, and `stale` doesn't use it.
+fn field_error(value: &Value, alias: &str, response: &Value, fields: Fields) -> Option<String> {
+    let needed: &[&str] = match fields {
+        Fields::Work => &["subIssues", "parent"],
+        Fields::WithText => &["subIssues"],
+    };
+    needed.iter().copied().find_map(|field| {
         value.get(field).filter(|value| value.is_null())?;
         let (_, message) = error_at(response, &["repository", alias, field])?;
         Some(message)

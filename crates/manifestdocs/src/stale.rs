@@ -75,13 +75,16 @@ fn search(host: &Host, config: &TreeConfig, snapshot: &Snapshot) -> Result<Vec<I
     Ok(named)
 }
 
+/// Whether the issue is compared with the docs at its creation time. An issue whose node has
+/// frontmatter errors is never compared.
 fn needs_default_branch(linked: &Linked) -> bool {
     matches!(
         linked,
         Linked::Open {
+            node,
             baseline: Baseline::Created(_),
             ..
-        }
+        } if node.node.is_ok()
     )
 }
 
