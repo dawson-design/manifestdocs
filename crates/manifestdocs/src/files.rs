@@ -4,7 +4,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::string::FromUtf8Error;
 
@@ -305,11 +304,10 @@ fn read_or_mark_into(
     Ok(())
 }
 
-/// Whether `error`, from `Docs::read`, means the file's bytes aren't UTF-8: a blob's decode
-/// error, or the I/O error that reading a file on disk as text gives.
+/// Whether `error`, from `Docs::read`, means the file's bytes aren't UTF-8. An I/O error with
+/// the kind `InvalidData` doesn't: it's git's reply that isn't UTF-8, not the file.
 fn is_not_utf8(error: &anyhow::Error) -> bool {
-    let io = error.downcast_ref::<io::Error>();
-    error.is::<FromUtf8Error>() || io.is_some_and(|io| io.kind() == ErrorKind::InvalidData)
+    error.is::<FromUtf8Error>()
 }
 
 /// The error message for a file at `path` that can't be read.
