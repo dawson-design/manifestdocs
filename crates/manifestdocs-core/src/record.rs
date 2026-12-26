@@ -5,6 +5,7 @@ use std::fmt;
 
 use crate::check::{Snapshot, markdown};
 use crate::config::TreeConfig;
+use crate::cross_file::{FrontmatterFile, NodeFolders, NodeMismatch, each_names_another, groups};
 use crate::finding::{Field, Finding, Problem};
 use crate::frontmatter::{self, Frontmatter, Key, Split, Value};
 use crate::id::NodeId;
@@ -82,7 +83,7 @@ pub enum RecordSelectError<'a> {
     Ambiguous(Vec<&'a ParsedRecord>),
 }
 
-fn is_lowercase_hex(text: &str) -> bool {
+pub(crate) fn is_lowercase_hex(text: &str) -> bool {
     text.bytes()
         .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -201,8 +202,17 @@ impl fmt::Display for Topic {
 impl ParsedRecord {
     /// The line of `field`'s key, or the opening `---` when the field is absent.
     pub fn line_of(&self, field: Field) -> u32 {
-        let key = self.keys.iter().find(|key| key.name == field.name());
-        key.map_or(OPENING_LINE, |key| key.line)
+        self.field_line(field)
+    }
+}
+
+impl FrontmatterFile for ParsedRecord {
+    fn file(&self) -> &TreePath {
+        &self.file
+    }
+
+    fn keys(&self) -> &[Key] {
+        &self.keys
     }
 }
 
@@ -284,16 +294,18 @@ fn fields(
     reader: &mut Reader,
     values: &BTreeMap<String, Value>,
 ) -> (Option<DecisionId>, Option<Record>) {
-    unknown_fields(reader, values);
+    reader.unknown_fields(values, &RECORD_FIELDS);
     let id = parsed(reader, values, Field::Id, DecisionId::parse);
     let node = parsed(reader, values, Field::Node, NodeId::parse);
     let title = reader.quoted_text(Field::Title, values);
-    let status = status(reader, values);
+    let status = parsed(reader, values, Field::Status, RecordStatus::parse);
     let topic = parsed(reader, values, Field::Topic, Topic::parse);
     let decided_by = reader.optional_text(Field::DecidedBy, value(values, Field::DecidedBy));
     let date = parsed(reader, values, Field::Date, Date::parse);
     let (source, applies_to) = lists(reader, values);
-    let supersedes = supersedes(reader, values);
+    let supersedes = value(values, Field::Supersedes);
+    let supersedes =
+        reader.optional_parsed(Field::Supersedes, supersedes, DecisionId::parse, malformed);
     let record = || {
         Some(Record {
             id: id.clone()?,
@@ -326,16 +338,6 @@ const RECORD_FIELDS: [Field; 10] = [
     Field::Supersedes,
 ];
 
-// A warning, as for nodes, so teams can add their own fields and typos still show.
-fn unknown_fields(reader: &mut Reader, values: &BTreeMap<String, Value>) {
-    let known = |name: &str| RECORD_FIELDS.iter().any(|field| field.name() == name);
-    for name in values.keys().filter(|name| !known(name)) {
-        let key = reader.frontmatter.key(name);
-        let line = key.map_or(OPENING_LINE, |key| key.line);
-        reader.report(line, Problem::UnknownField(name.clone()));
-    }
-}
-
 /// `source` and `applies_to`. `applies_to` is free text, so any item in its list is kept.
 fn lists(reader: &mut Reader, values: &BTreeMap<String, Value>) -> (Vec<IssueRef>, Vec<String>) {
     let source = value(values, Field::Source);
@@ -351,59 +353,26 @@ fn lists(reader: &mut Reader, values: &BTreeMap<String, Value>) -> (Vec<IssueRef
     (source, applies_to)
 }
 
-/// A required text field, parsed by `parse`. Text that doesn't parse is reported as the
-/// field's own problem.
+/// A required text field, parsed by `parse`, with a record's problem for text that doesn't.
 fn parsed<T>(
     reader: &mut Reader,
     values: &BTreeMap<String, Value>,
     field: Field,
     parse: fn(&str) -> Option<T>,
 ) -> Option<T> {
-    let text = reader.text(field, value(values, field))?;
-    let parsed = parse(text.as_str());
-    if parsed.is_none() {
-        reader.report_field(field, malformed(field, text.as_str()));
-    }
-    parsed
+    reader.parsed(field, value(values, field), parse, malformed)
 }
 
 fn malformed(field: Field, text: &str) -> Problem {
     match field {
         Field::Id | Field::Supersedes => Problem::MalformedDecisionId(text.to_owned()),
         Field::Node => Problem::MalformedId(text.to_owned()),
+        Field::Status => Problem::UnknownRecordStatus(text.to_owned()),
         _ => Problem::WrongType {
             field,
             expected: field.expected(),
         },
     }
-}
-
-fn status(reader: &mut Reader, values: &BTreeMap<String, Value>) -> Option<RecordStatus> {
-    let text = reader.text(Field::Status, value(values, Field::Status))?;
-    let status = RecordStatus::parse(text.as_str());
-    if status.is_none() {
-        let problem = Problem::UnknownRecordStatus(text.as_str().to_owned());
-        reader.report_field(Field::Status, problem);
-    }
-    status
-}
-
-/// `Err` when the value has the wrong type or isn't a decision ID, which is reported.
-fn supersedes(
-    reader: &mut Reader,
-    values: &BTreeMap<String, Value>,
-) -> Result<Option<DecisionId>, ()> {
-    let value = value(values, Field::Supersedes);
-    let Some(text) = reader.optional_text(Field::Supersedes, value)? else {
-        return Ok(None);
-    };
-    let id = DecisionId::parse(&text);
-    if id.is_none() {
-        let problem = malformed(Field::Supersedes, &text);
-        reader.report_field(Field::Supersedes, problem);
-        return Err(());
-    }
-    Ok(id)
 }
 
 // Counted as `context` counts a body, so authors can compare the two.
@@ -426,60 +395,21 @@ pub fn record_findings(records: &[ParsedRecord], nodes: &[ParsedNode]) -> Vec<Fi
     findings
 }
 
-fn finding(record: &ParsedRecord, field: Field, problem: Problem) -> Finding {
-    Finding {
-        file: record.file.clone(),
-        line: Some(record.line_of(field)),
-        problem,
-    }
-}
-
-// Each file in a group names another file in it.
-fn each_names_another<'a>(
-    groups: impl Iterator<Item = Vec<&'a ParsedRecord>>,
-    field: Field,
-    problem: impl Fn(TreePath) -> Problem,
-) -> Vec<Finding> {
-    let problem = &problem;
-    let shared = groups.filter(|records| records.len() > 1);
-    shared
-        .flat_map(|records| {
-            let others = records.clone();
-            records.into_iter().map(move |record| {
-                let other = others.iter().find(|other| other.file != record.file);
-                let also_in = other.map(|other| other.file.clone()).unwrap_or_default();
-                finding(record, field, problem(also_in))
-            })
-        })
-        .collect()
-}
-
 fn duplicate_ids(records: &[ParsedRecord]) -> Vec<Finding> {
-    let mut index: BTreeMap<&DecisionId, Vec<&ParsedRecord>> = BTreeMap::new();
-    for record in records {
-        if let Some(id) = &record.id {
-            index.entry(id).or_default().push(record);
-        }
-    }
-    each_names_another(index.into_values(), Field::Id, |also_in| {
+    let groups = groups(records.iter(), |record| record.id.as_ref());
+    each_names_another(groups.into_iter(), Field::Id, |also_in| {
         Problem::DuplicateDecisionId { also_in }
     })
 }
 
 fn accepted_topics_twice(records: &[ParsedRecord]) -> Vec<Finding> {
-    let mut groups: BTreeMap<(&NodeId, &Topic), Vec<&ParsedRecord>> = BTreeMap::new();
-    for parsed in records {
-        let Some(record) = &parsed.record else {
-            continue;
-        };
-        if record.status == RecordStatus::Accepted {
-            let group = groups.entry((&record.node, &record.topic)).or_default();
-            group.push(parsed);
-        }
-    }
-    let groups = groups.into_iter();
+    let groups = groups(records.iter(), accepted_topic).into_iter();
     groups
-        .flat_map(|((_, topic), records)| {
+        .flat_map(|records| {
+            let first = records.first().and_then(|parsed| parsed.record.as_ref());
+            let Some(topic) = first.map(|record| record.topic.clone()) else {
+                return Vec::new();
+            };
             let problem = |also_in| Problem::AcceptedTopicTwice {
                 topic: topic.clone(),
                 also_in,
@@ -489,43 +419,27 @@ fn accepted_topics_twice(records: &[ParsedRecord]) -> Vec<Finding> {
         .collect()
 }
 
+/// The node and topic of an accepted record, which no other accepted record may share.
+fn accepted_topic(parsed: &ParsedRecord) -> Option<(&NodeId, &Topic)> {
+    let record = parsed.record.as_ref()?;
+    let is_accepted = record.status == RecordStatus::Accepted;
+    is_accepted.then_some((&record.node, &record.topic))
+}
+
 // A record's node must exist, and must be the nearest node above its `decisions/` folder.
 fn node_problems(records: &[ParsedRecord], nodes: &[ParsedNode]) -> Vec<Finding> {
-    let folders: BTreeMap<TreePath, &NodeId> = nodes
-        .iter()
-        .filter_map(|node| Some((node.location.folder(), node.id.as_ref()?)))
-        .collect();
-    let ids: BTreeSet<&NodeId> = folders.values().copied().collect();
+    let nodes = NodeFolders::new(nodes);
     let parsed = records.iter().filter_map(|p| Some((p, p.record.as_ref()?)));
     parsed
         .filter_map(|(parsed, record)| {
             let node = record.node.clone();
-            if !ids.contains(&node) {
-                let problem = Problem::RecordNodeNotFound(node);
-                return Some(finding(parsed, Field::Node, problem));
-            }
-            let folder = records_folder(&parsed.file)?.parent()?;
-            let owner = nearest_node(&folders, folder);
-            (owner != Some(&node)).then(|| {
-                let problem = Problem::RecordInWrongFolder { node };
-                finding(parsed, Field::Node, problem)
-            })
+            let problem = match nodes.mismatch(&node, &records_folder(&parsed.file)?)? {
+                NodeMismatch::NotFound => Problem::RecordNodeNotFound(node),
+                NodeMismatch::WrongFolder => Problem::RecordInWrongFolder { node },
+            };
+            Some(parsed.field_finding(Field::Node, problem))
         })
         .collect()
-}
-
-fn nearest_node<'a>(
-    folders: &BTreeMap<TreePath, &'a NodeId>,
-    folder: TreePath,
-) -> Option<&'a NodeId> {
-    let mut folder = Some(folder);
-    while let Some(current) = folder {
-        if let Some(id) = folders.get(&current) {
-            return Some(id);
-        }
-        folder = current.parent();
-    }
-    None
 }
 
 fn missing_predecessors(records: &[ParsedRecord]) -> Vec<Finding> {
@@ -536,7 +450,7 @@ fn missing_predecessors(records: &[ParsedRecord]) -> Vec<Finding> {
             let older = record.supersedes.as_ref()?;
             (!ids.contains(older)).then(|| {
                 let problem = Problem::SupersededRecordNotFound(older.clone());
-                finding(parsed, Field::Supersedes, problem)
+                parsed.field_finding(Field::Supersedes, problem)
             })
         })
         .collect()

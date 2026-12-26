@@ -2,8 +2,10 @@
 //! and for an issue, the issue and its parents, trimmed to an approximate token budget.
 
 use crate::check::Snapshot;
+use crate::config;
 use crate::decisions;
 use crate::frontmatter;
+use crate::layout::briefs_folder;
 use crate::link::{LinkTarget, resolve};
 use crate::markdown::outline;
 use crate::node::NodeLocation;
@@ -194,12 +196,35 @@ fn add_link(
             push_new(&mut links.nodes, (!full.contains(&node)).then_some(node));
             return;
         }
-        if path.as_str().ends_with(".md") && snapshot.paths.contains(path) {
+        let loads = path.as_str().ends_with(".md") && !in_briefs_folder(snapshot, path);
+        if loads && snapshot.paths.contains(path) {
             push_new(&mut links.docs, Some(path.clone()));
             return;
         }
     }
     push_new(&mut links.listed, listed(snapshot, target));
+}
+
+// A brief's options and answers stay out, so an agent doesn't decide a question that's
+// waiting on a person. A brief in another tree of the repo counts too.
+fn in_briefs_folder(snapshot: &Snapshot, path: &RepoPath) -> bool {
+    let in_other_tree = || path.in_tree(&nearest_tree_root(snapshot, path)?);
+    let in_tree = path.in_tree(&snapshot.tree_root).or_else(in_other_tree);
+    in_tree.is_some_and(|file| briefs_folder(&file).is_some())
+}
+
+/// The nearest folder above `path` that holds a `manifestdocs.yaml`.
+fn nearest_tree_root(snapshot: &Snapshot, path: &RepoPath) -> Option<RepoPath> {
+    let mut folder = path.parent();
+    loop {
+        if snapshot.paths.contains(&folder.join(config::FILE_NAME)?) {
+            return Some(folder);
+        }
+        if folder.as_str().is_empty() {
+            return None;
+        }
+        folder = folder.parent();
+    }
 }
 
 // A link inside a loaded doc to a node or doc that's already in the context isn't listed.

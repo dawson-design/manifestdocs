@@ -274,6 +274,114 @@ fn lists_a_linked_doc_it_cant_read() {
 }
 
 #[test]
+fn lists_a_linked_brief_and_its_answers_by_path_without_their_options() {
+    let search = format!(
+        "{}See the [layout brief](briefs/layout/brief.md) and its [answers](briefs/layout/answers.md).\n",
+        node("fd-0a0002", "Search")
+    );
+    let brief = "---\nid: br-4c9e21a\nnode: fd-0a0002\ntitle: \"Search results layout\"\ntopic: layout\nstatus: open\ndate: 2026-11-09\n---\n\n\
+## D1. How should results be laid out?\n\n**Recommendation.** (b), because the prototype held up.\n\n\
+### a. Dense list\n\n### b. Card grid (recommended)\n";
+    let answers = "D1. How should results be laid out?\nAnswer: (b) Card grid\n";
+    let fixture = Fixture::new(
+        "context-brief-link",
+        &[
+            ("docs/manifestdocs.yaml", "name: cookbook\n"),
+            ("docs/cookbook.md", &node("fd-0a0001", "Cookbook")),
+            ("docs/search/search.md", &search),
+            ("docs/search/briefs/layout/brief.md", brief),
+            ("docs/search/briefs/layout/answers.md", answers),
+        ],
+    );
+
+    let run = fixture.run("docs", &["context", "search"]);
+
+    assert!(
+        run.stdout.contains(
+            "\n## Other links\n\n- search/briefs/layout/brief.md\n- search/briefs/layout/answers.md\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    for option_text in ["Dense list", "Card grid", "prototype held up"] {
+        assert!(!run.stdout.contains(option_text), "{}", run.stdout);
+    }
+    assert_eq!(run.code, 0);
+}
+
+const OTHER_BRIEF: &str = "---\nid: br-4c9e21a\n---\n\n## D1. Which layout?\n\n\
+**Recommendation.** (b), because the prototype held up.\n\n### a. Dense list\n\n### b. Card grid\n";
+
+/// The context of the root node in `tree`, whose body is `link`, in a repo with `files`.
+fn context_of_root_linking(name: &str, tree: &str, link: &str, files: &[(&str, &str)]) -> Run {
+    let config = format!("{tree}/manifestdocs.yaml");
+    let root_file = format!("{tree}/one.md");
+    let root = format!("{}{link}\n", node("fd-0a0001", "One"));
+    let mut files = files.to_vec();
+    files.extend([(config.as_str(), "name: one\n"), (&root_file, &root)]);
+    Fixture::new(name, &files).run(tree, &["context", "."])
+}
+
+/// What `context` prints for `context_of_root_linking` when it lists `path` and loads nothing.
+fn root_listing(path: &str) -> String {
+    format!(
+        "# Context: fd-0a0001 (docs not in git)\n\n## Project: One (fd-0a0001, draft)\nPath: .\n\n\
+         # One\n[brief]({path})\n\n## Other links\n\n- {path}\n\n"
+    )
+}
+
+#[test]
+fn lists_a_linked_brief_in_another_tree_of_the_repo_without_its_options() {
+    let run = context_of_root_linking(
+        "context-brief-other-tree",
+        "one",
+        "[brief](../two/briefs/x/brief.md)",
+        &[
+            ("two/manifestdocs.yaml", "name: two\n"),
+            ("two/briefs/x/brief.md", OTHER_BRIEF),
+        ],
+    );
+
+    assert_eq!(estimate(&run).0, root_listing("../two/briefs/x/brief.md"));
+    assert_eq!(run.code, 0);
+}
+
+#[test]
+fn lists_a_brief_in_the_outer_tree_that_a_nested_tree_links_to_without_its_options() {
+    let run = context_of_root_linking(
+        "context-brief-outer-tree",
+        "one/nested",
+        "[brief](../briefs/q/brief.md)",
+        &[
+            ("one/manifestdocs.yaml", "name: outer\n"),
+            ("one/briefs/q/brief.md", OTHER_BRIEF),
+        ],
+    );
+
+    assert_eq!(estimate(&run).0, root_listing("../briefs/q/brief.md"));
+    assert_eq!(run.code, 0);
+}
+
+/// A folder named `briefs` holds decision briefs only in a tree.
+#[test]
+fn loads_a_linked_doc_in_a_briefs_folder_that_no_tree_holds() {
+    let run = context_of_root_linking(
+        "context-briefs-no-tree",
+        "one",
+        "[brief](../legal/briefs/case.md)",
+        &[("legal/briefs/case.md", "# Case\n\nThe facts.\n")],
+    );
+
+    assert!(
+        run.stdout
+            .contains("## Linked docs\n\n### ../legal/briefs/case.md\n\n# Case\n\nThe facts.\n"),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(run.code, 0);
+}
+
+#[test]
 fn shows_the_root_node_once_when_it_is_the_target() {
     let fixture = cookbook("context-root", ENGINE);
 

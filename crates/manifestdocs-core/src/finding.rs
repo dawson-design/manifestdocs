@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::brief::{BriefId, OptionId, QuestionId};
 use crate::id::NodeId;
 use crate::paths::TreePath;
 use crate::record::{DecisionId, RECORD_TOKENS, Topic};
@@ -22,7 +23,7 @@ pub enum Severity {
     Warning,
 }
 
-/// A node frontmatter field.
+/// A frontmatter field of a node, a decision record or a brief.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Id,
@@ -39,6 +40,7 @@ pub enum Field {
     Source,
     AppliesTo,
     Supersedes,
+    Round,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +67,11 @@ pub enum Problem {
     SupersededBySelf,
     ReplacementNotFound(NodeId),
     NodeIdOutsideNodeFile(NodeId),
+    /// A node ID in a file under a reserved folder named `folder`, such as `briefs`.
+    NodeInReservedFolder {
+        id: NodeId,
+        folder: String,
+    },
     BrokenLink(String),
     /// `path` is the link's path as written, and `anchor` the part after `#`.
     MissingAnchor {
@@ -120,6 +127,39 @@ pub enum Problem {
         issue: IssueRef,
         words: usize,
     },
+    MalformedBriefId(String),
+    UnknownBriefStatus(String),
+    /// A brief's body has no level-2 heading.
+    NoQuestions,
+    /// A level-2 heading in a brief that isn't `D<n>. <question>`.
+    MalformedQuestionHeading,
+    /// A level-3 heading in a question that isn't `<letter>. <label>`.
+    MalformedOptionHeading,
+    DuplicateQuestionId(QuestionId),
+    DuplicateOptionId(OptionId),
+    TooFewOptions,
+    RecommendedTwice,
+    /// A fact whose value isn't one the format lists for its key.
+    UnknownFactValue {
+        key: String,
+        value: String,
+    },
+    QuestionWithoutRecommendation(QuestionId),
+    /// A fact whose key the format doesn't list, warned about as an unknown field is.
+    UnknownFact(String),
+    DuplicateBriefId {
+        also_in: TreePath,
+    },
+    BriefNodeNotFound(NodeId),
+    /// The brief's `node` isn't the node owning the `briefs/` folder it's in.
+    BriefInWrongFolder {
+        node: NodeId,
+    },
+    SupersededBriefNotFound(BriefId),
+    /// The brief's `topic` isn't the name of its folder, `folder`.
+    BriefTopicMismatch {
+        folder: String,
+    },
 }
 
 impl Problem {
@@ -133,7 +173,10 @@ impl Problem {
             | Self::RecordTooLarge { .. }
             | Self::IssueNamesUnknownNode { .. }
             | Self::MalformedFeatureLine { .. }
-            | Self::IssueCopiesSpec { .. } => Severity::Warning,
+            | Self::IssueCopiesSpec { .. }
+            | Self::QuestionWithoutRecommendation(_)
+            | Self::UnknownFact(_)
+            | Self::BriefTopicMismatch { .. } => Severity::Warning,
             Self::NotUtf8
             | Self::UnparsableFrontmatter(_)
             | Self::MissingField(_)
@@ -150,6 +193,7 @@ impl Problem {
             | Self::SupersededBySelf
             | Self::ReplacementNotFound(_)
             | Self::NodeIdOutsideNodeFile(_)
+            | Self::NodeInReservedFolder { .. }
             | Self::BrokenLink(_)
             | Self::MissingAnchor { .. }
             | Self::MalformedDecisionId(_)
@@ -159,7 +203,21 @@ impl Problem {
             | Self::RecordInWrongFolder { .. }
             | Self::SupersededRecordNotFound(_)
             | Self::AcceptedTopicTwice { .. }
-            | Self::IssueNotFound(_) => Severity::Error,
+            | Self::IssueNotFound(_)
+            | Self::MalformedBriefId(_)
+            | Self::UnknownBriefStatus(_)
+            | Self::NoQuestions
+            | Self::MalformedQuestionHeading
+            | Self::MalformedOptionHeading
+            | Self::DuplicateQuestionId(_)
+            | Self::DuplicateOptionId(_)
+            | Self::TooFewOptions
+            | Self::RecommendedTwice
+            | Self::UnknownFactValue { .. }
+            | Self::DuplicateBriefId { .. }
+            | Self::BriefNodeNotFound(_)
+            | Self::BriefInWrongFolder { .. }
+            | Self::SupersededBriefNotFound(_) => Severity::Error,
         }
     }
 
@@ -182,6 +240,7 @@ impl Problem {
             Self::SupersededBySelf => "superseded_by_self",
             Self::ReplacementNotFound(_) => "replacement_not_found",
             Self::NodeIdOutsideNodeFile(_) => "node_id_outside_node_file",
+            Self::NodeInReservedFolder { .. } => "node_in_reserved_folder",
             Self::BrokenLink(_) => "broken_link",
             Self::MissingAnchor { .. } => "missing_anchor",
             Self::NoRootNode { .. } => "no_root_node",
@@ -201,6 +260,23 @@ impl Problem {
             Self::IssueNamesUnknownNode { .. } => "issue_names_unknown_node",
             Self::MalformedFeatureLine { .. } => "malformed_feature_line",
             Self::IssueCopiesSpec { .. } => "issue_copies_spec",
+            Self::MalformedBriefId(_) => "malformed_brief_id",
+            Self::UnknownBriefStatus(_) => "unknown_brief_status",
+            Self::NoQuestions => "no_questions",
+            Self::MalformedQuestionHeading => "malformed_question_heading",
+            Self::MalformedOptionHeading => "malformed_option_heading",
+            Self::DuplicateQuestionId(_) => "duplicate_question_id",
+            Self::DuplicateOptionId(_) => "duplicate_option_id",
+            Self::TooFewOptions => "too_few_options",
+            Self::RecommendedTwice => "recommended_twice",
+            Self::UnknownFactValue { .. } => "unknown_fact_value",
+            Self::QuestionWithoutRecommendation(_) => "question_without_recommendation",
+            Self::UnknownFact(_) => "unknown_fact",
+            Self::DuplicateBriefId { .. } => "duplicate_brief_id",
+            Self::BriefNodeNotFound(_) => "brief_node_not_found",
+            Self::BriefInWrongFolder { .. } => "brief_in_wrong_folder",
+            Self::SupersededBriefNotFound(_) => "superseded_brief_not_found",
+            Self::BriefTopicMismatch { .. } => "brief_topic_mismatch",
         }
     }
 }
@@ -222,6 +298,7 @@ impl Field {
             Self::Source => "source",
             Self::AppliesTo => "applies_to",
             Self::Supersedes => "supersedes",
+            Self::Round => "round",
         }
     }
 
@@ -238,6 +315,7 @@ impl Field {
             Self::Node | Self::DecidedBy | Self::Supersedes => "text",
             Self::Topic => "kebab-case text",
             Self::Date => "a date, YYYY-MM-DD",
+            Self::Round => "a whole number from 1",
         }
     }
 
@@ -312,6 +390,10 @@ impl fmt::Display for Problem {
                     "node ID `{id}` in a file that isn't named after its folder"
                 )
             }
+            Self::NodeInReservedFolder { id, folder } => write!(
+                f,
+                "node ID `{id}` under a `{folder}/` folder: a folder named `{folder}` is never a node, nor is any folder in it"
+            ),
             Self::BrokenLink(target) => write!(f, "broken link `{target}`"),
             Self::MissingAnchor { path, anchor } => write!(f, "no heading `#{anchor}` in `{path}`"),
             Self::NoRootNode { expected } => write!(f, "no root node `{expected}`"),
@@ -372,7 +454,66 @@ impl fmt::Display for Problem {
                 f,
                 "issue `{issue}` copies {words} words in a row from this node; link to the node instead"
             ),
+            Self::MalformedBriefId(text) => write!(
+                f,
+                "malformed brief ID `{text}`: expected `br-` and 7 lowercase hex characters"
+            ),
+            Self::UnknownBriefStatus(status) => write!(
+                f,
+                "status `{status}` isn't a brief status: expected `open`, `decided`, `withdrawn` or `superseded`"
+            ),
+            Self::NoQuestions => {
+                f.write_str("brief has no questions: each is a level-2 heading `## D1. <question>`")
+            }
+            Self::MalformedQuestionHeading => f.write_str(
+                "a question's heading must be `## D<n>. <question>`, with n from 1",
+            ),
+            Self::MalformedOptionHeading => f.write_str(
+                "an option's heading must be `### <letter>. <label>`, with an optional `(recommended)` at the end",
+            ),
+            Self::DuplicateQuestionId(id) => write!(f, "question `{id}` is already in this brief"),
+            Self::DuplicateOptionId(id) => write!(f, "option `({id})` is already in this question"),
+            Self::TooFewOptions => f.write_str("a question needs at least two options"),
+            Self::RecommendedTwice => {
+                f.write_str("another option in this question is already recommended")
+            }
+            Self::UnknownFactValue { key, value } => write!(
+                f,
+                "`{key}: {value}` isn't allowed: expected {}",
+                fact_values(key)
+            ),
+            Self::QuestionWithoutRecommendation(id) => {
+                write!(f, "question `{id}` has no **Recommendation.**")
+            }
+            Self::UnknownFact(key) => write!(f, "unknown fact `{key}`"),
+            Self::DuplicateBriefId { also_in } => {
+                write!(f, "brief ID is also used by `{also_in}`")
+            }
+            Self::BriefNodeNotFound(id) => {
+                write!(f, "`node` names `{id}`, which isn't a node in this tree")
+            }
+            Self::BriefInWrongFolder { node } => write!(
+                f,
+                "`node` is `{node}`, but the brief's `briefs/` folder isn't that node's"
+            ),
+            Self::SupersededBriefNotFound(id) => write!(
+                f,
+                "`supersedes` names `{id}`, which isn't a brief in this tree"
+            ),
+            Self::BriefTopicMismatch { folder } => write!(
+                f,
+                "`topic` isn't `{folder}`, the name of the brief's folder"
+            ),
         }
+    }
+}
+
+/// The values a fact takes, as a problem message names them.
+fn fact_values(key: &str) -> &'static str {
+    match key {
+        "Pick" => "`one` or `any`",
+        "Evidence" => "`sketch`, `mockup`, `prototype`, `spike` or `measurement`",
+        _ => "`yes` or `no`",
     }
 }
 
@@ -388,6 +529,7 @@ mod tests {
         let text = || String::from("x");
         let decision = || DecisionId::parse("dc-0000001").expect("a valid decision ID");
         let issue = || IssueRef::parse("acme/docs#1").expect("a valid issue reference");
+        let question = || QuestionId::parse("D1").expect("a valid question ID");
         let problems = [
             Problem::NotUtf8,
             Problem::UnparsableFrontmatter(text()),
@@ -408,6 +550,10 @@ mod tests {
             Problem::SupersededBySelf,
             Problem::ReplacementNotFound(id()),
             Problem::NodeIdOutsideNodeFile(id()),
+            Problem::NodeInReservedFolder {
+                id: id(),
+                folder: text(),
+            },
             Problem::BrokenLink(text()),
             Problem::MissingAnchor {
                 path: text(),
@@ -445,6 +591,28 @@ mod tests {
                 issue: issue(),
                 words: 50,
             },
+            Problem::MalformedBriefId(text()),
+            Problem::UnknownBriefStatus(text()),
+            Problem::NoQuestions,
+            Problem::MalformedQuestionHeading,
+            Problem::MalformedOptionHeading,
+            Problem::DuplicateQuestionId(question()),
+            Problem::DuplicateOptionId(OptionId::parse('a').expect("a valid option ID")),
+            Problem::TooFewOptions,
+            Problem::RecommendedTwice,
+            Problem::UnknownFactValue {
+                key: text(),
+                value: text(),
+            },
+            Problem::QuestionWithoutRecommendation(question()),
+            Problem::UnknownFact(text()),
+            Problem::DuplicateBriefId { also_in: path() },
+            Problem::BriefNodeNotFound(id()),
+            Problem::BriefInWrongFolder { node: id() },
+            Problem::SupersededBriefNotFound(
+                BriefId::parse("br-0000001").expect("a valid brief ID"),
+            ),
+            Problem::BriefTopicMismatch { folder: text() },
         ];
 
         let codes: Vec<&str> = problems.iter().map(Problem::code).collect();
@@ -468,6 +636,7 @@ mod tests {
                 "superseded_by_self",
                 "replacement_not_found",
                 "node_id_outside_node_file",
+                "node_in_reserved_folder",
                 "broken_link",
                 "missing_anchor",
                 "no_root_node",
@@ -487,6 +656,23 @@ mod tests {
                 "issue_names_unknown_node",
                 "malformed_feature_line",
                 "issue_copies_spec",
+                "malformed_brief_id",
+                "unknown_brief_status",
+                "no_questions",
+                "malformed_question_heading",
+                "malformed_option_heading",
+                "duplicate_question_id",
+                "duplicate_option_id",
+                "too_few_options",
+                "recommended_twice",
+                "unknown_fact_value",
+                "question_without_recommendation",
+                "unknown_fact",
+                "duplicate_brief_id",
+                "brief_node_not_found",
+                "brief_in_wrong_folder",
+                "superseded_brief_not_found",
+                "brief_topic_mismatch",
             ]
         );
     }

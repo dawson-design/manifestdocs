@@ -199,3 +199,89 @@ fn fails_on_config_values_it_cant_use() {
         assert_eq!(run.code, 2, "{name}");
     }
 }
+
+#[test]
+fn never_treats_a_briefs_folder_as_a_node() {
+    let root = node("fd-000001", "Demo");
+    let briefs = node("fd-000002", "Briefs");
+    let fixture = Fixture::new(
+        "briefs-not-node",
+        &[CONFIG, ("demo.md", &root), ("briefs/briefs.md", &briefs)],
+    );
+
+    let run = fixture.check("");
+    let tree = fixture.run("", &["tree"]);
+
+    assert_eq!(
+        run.stdout,
+        "briefs/briefs.md:2: error: node ID `fd-000002` under a `briefs/` folder: a folder named `briefs` is never a node, nor is any folder in it\n\
+         \n1 node: 1 error\n"
+    );
+    assert_eq!(run.code, 1);
+    assert_eq!(tree.stdout, "Demo (fd-000001, draft)  demo.md\n");
+}
+
+#[test]
+fn checks_the_links_in_a_briefs_files() {
+    let root = node("fd-000001", "Demo");
+    let brief = "# Layout\n\n![Grid](grid.png)\n\n![List](list.svg)\n";
+    let answers = "# Answers\n\nSee the [brief](brief.md) and [notes](notes.md).\n";
+    let fixture = Fixture::new(
+        "brief-links",
+        &[
+            CONFIG,
+            ("demo.md", &root),
+            ("briefs/layout/brief.md", brief),
+            ("briefs/layout/grid.png", "png"),
+            ("briefs/layout/answers.md", answers),
+        ],
+    );
+
+    let run = fixture.check("");
+
+    assert_eq!(
+        run.stdout,
+        "briefs/layout/answers.md:3: error: broken link `notes.md`\n\
+         briefs/layout/brief.md:5: error: broken link `list.svg`\n\
+         \n\
+         1 node: 2 errors\n"
+    );
+    assert_eq!(run.code, 1);
+}
+
+#[test]
+fn lets_the_outer_reserved_folder_decide() {
+    let root = node("fd-000001", "Demo");
+    let not_a_record = "---\nid: nope\n---\n# A brief named decisions\n";
+    let fixture = Fixture::new(
+        "reserved-nesting",
+        &[
+            CONFIG,
+            ("demo.md", &root),
+            ("briefs/decisions/brief.md", not_a_record),
+            ("decisions/briefs/2026-11-09-scope.md", not_a_record),
+        ],
+    );
+
+    let run = fixture.check("");
+
+    let record = "decisions/briefs/2026-11-09-scope.md";
+    let brief = "briefs/decisions/brief.md";
+    assert!(
+        run.stdout
+            .contains(&format!("{record}:2: error: malformed decision ID `nope`"))
+    );
+    assert!(
+        run.stdout
+            .contains(&format!("{brief}:2: error: malformed brief ID `nope`"))
+    );
+    assert!(
+        !run.stdout
+            .contains(&format!("{brief}:2: error: malformed decision ID"))
+    );
+    assert!(
+        !run.stdout
+            .contains(&format!("{record}:2: error: malformed brief ID"))
+    );
+    assert!(run.stdout.ends_with("1 node: 13 errors\n"));
+}

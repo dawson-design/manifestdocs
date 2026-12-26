@@ -2,13 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::brief::{brief_findings, read_briefs};
 use crate::config::{self, TreeConfig};
 use crate::finding::{Field, Finding, Problem, Severity};
-use crate::frontmatter::{self, Split};
-use crate::layout::{Layout, NodeFile, layout};
+use crate::frontmatter::{self, Key, Split};
+use crate::id::NodeId;
+use crate::layout::{Layout, NodeFile, layout, reserved_folder};
 use crate::link::{LinkTarget, Targets, resolve};
 use crate::markdown::{Link, outline};
-use crate::node::{NodeLocation, ParsedNode, declared_id, read_node_file};
+use crate::node::{NodeLocation, ParsedNode, declared_id, read_node_file, scanned_id};
 use crate::paths::{RepoPath, TreePath};
 use crate::record::{read_records, record_findings};
 use crate::tokens::estimate;
@@ -103,6 +105,13 @@ pub fn check(config: &TreeConfig, snapshot: &Snapshot) -> Report {
             .flat_map(|record| record.findings.iter().cloned()),
     );
     findings.extend(record_findings(&records, &nodes));
+    let briefs = read_briefs(config, snapshot);
+    findings.extend(
+        briefs
+            .iter()
+            .flat_map(|brief| brief.findings.iter().cloned()),
+    );
+    findings.extend(brief_findings(&briefs, &nodes));
     findings.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
     Report {
         nodes: nodes.iter().filter(|node| node.id.is_some()).count(),
@@ -262,26 +271,54 @@ fn not_utf8(snapshot: &Snapshot) -> Vec<Finding> {
 }
 
 // A node ID outside a node file usually means a folder was renamed without its node file.
+// Under a reserved folder it means a node that the folder's name drops from the tree, such
+// as a feature called Briefs.
 fn stray_node_ids(snapshot: &Snapshot, layout: &Layout) -> Vec<Finding> {
     let node_files: BTreeSet<&TreePath> = layout.node_files.iter().map(|f| &f.path).collect();
     let others = layout
-        .checked
+        .markdown
         .iter()
         .filter(|file| !node_files.contains(file));
     others
         .filter_map(|file| {
-            let Split::Present(frontmatter) = frontmatter::split(markdown(snapshot, file)?) else {
-                return None;
-            };
-            let id = declared_id(&frontmatter)?;
-            let key = frontmatter.key(Field::Id.name());
+            let (id, line) = stray_id(file, markdown(snapshot, file)?)?;
             Some(Finding {
                 file: file.clone(),
-                line: Some(key.map_or(1, |key| key.line)),
-                problem: Problem::NodeIdOutsideNodeFile(id),
+                line: Some(line),
+                problem: stray_node_id(file, id),
             })
         })
         .collect()
+}
+
+/// The node ID in `text`, the Markdown of `file`, and its line. Frontmatter that never closes
+/// is read only under a reserved folder, where nothing else reports the node.
+fn stray_id(file: &TreePath, text: &str) -> Option<(NodeId, u32)> {
+    match frontmatter::split(text) {
+        Split::Absent => None,
+        Split::Unclosed { keys } => {
+            reserved_folder(file)?;
+            Some((scanned_id(&keys)?, id_line(&keys)))
+        }
+        Split::Present(frontmatter) => {
+            Some((declared_id(&frontmatter)?, id_line(&frontmatter.keys)))
+        }
+    }
+}
+
+fn id_line(keys: &[Key]) -> u32 {
+    let key = keys.iter().find(|key| key.name == Field::Id.name());
+    key.map_or(1, |key| key.line)
+}
+
+fn stray_node_id(file: &TreePath, id: NodeId) -> Problem {
+    match reserved_folder(file) {
+        Some((_, folder)) => Problem::NodeInReservedFolder {
+            id,
+            folder: folder.file_name().to_owned(),
+        },
+        None => Problem::NodeIdOutsideNodeFile(id),
+    }
 }
 
 fn layout_findings(config: &TreeConfig, layout: &Layout, nodes: &[ParsedNode]) -> Vec<Finding> {

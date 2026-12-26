@@ -127,7 +127,7 @@ The types can't express these, so `check` does.
 ## Derived
 
 - A node's parent is the nearest ancestor folder that is a node. The root node has no parent.
-- Every supporting doc has exactly one owner: the nearest node above it. `decisions/` folders and nested trees are excluded.
+- Every supporting doc has exactly one owner: the nearest node above it. `decisions/` and `briefs/` folders and nested trees are excluded.
 
 ## Defaults and edge cases
 
@@ -139,8 +139,8 @@ The types can't express these, so `check` does.
 - IDs are indexed from every node file whose `id` parses, even when another field is invalid, so one bad field doesn't cause a `ReplacementNotFound` for each node that names it. Links are checked in every body, even when its frontmatter fails.
 - `title` and `summary` are double-quoted. An unquoted `: ` breaks the YAML, an unquoted ` #` silently cuts the value short, and a bare `true` or `null` isn't text.
 - `check` validates links in supporting docs as well as in node bodies.
-- A Markdown file under the tree that isn't UTF-8, such as one saved as UTF-16, is a `NotUtf8` error on the file, and `check` checks the rest of the tree, with links to headings in that file left unchecked. When it's a node file, its ID isn't known either, so until it's saved as UTF-8 a `superseded_by`, a record's `node` or a `feature:` line that names it is also reported as not found, and a root node file also gives the `NoRootNode` warning. It's the same whether the tree is read from the working tree or a commit. Any other failure to read a file, such as a blob a partial clone lacks, still stops `check` with exit code 2.
-- A folder named `decisions` under a node is its records folder, never a node.
+- A Markdown file under the tree that isn't UTF-8, such as one saved as UTF-16, is a `NotUtf8` error on the file, and `check` checks the rest of the tree, with links to headings in that file left unchecked. When it's a node file, its ID isn't known either, so until it's saved as UTF-8 a `superseded_by`, a record's or brief's `node` or a `feature:` line that names it is also reported as not found, and a root node file also gives the `NoRootNode` warning. When it's a brief, a record's `brief` that names it is also reported as not found, and when it's a brief or a record, so is a `supersedes` that names it. It's the same whether the tree is read from the working tree or a commit. Any other failure to read a file, such as a blob a partial clone lacks, still stops `check` with exit code 2.
+- A folder named `decisions` under a node is its records folder, and one named `briefs` is its briefs folder. Neither is ever a node, and when they nest, the outer one decides. A node ID in any Markdown file under either is a `NodeInReservedFolder` error on its `id` line, so a node there doesn't drop out of the tree unreported. A record whose `id` is a node ID by mistake gets it too, beside `MalformedDecisionId`.
 - `NoRootNode` is reported on `manifestdocs.yaml` and names the expected root node file. `NestedTreeSkipped` is reported on the nested tree's folder.
 - Anchors must match a heading's GitHub slug exactly. Supersession cycles aren't detected.
 - A pointer is read only when walking up finds no tree, and the nearest one wins. Its `tree` is required, isn't absolute and doesn't start with `~`, and must lead to a folder with `manifestdocs.yaml`. An unknown key is an error. A `.manifestdocs/` folder without `config.yaml` is skipped.
@@ -168,6 +168,7 @@ struct Record {
     source: Vec<IssueRef>,             // owner/repo#n, for issues and pull requests
     applies_to: Vec<String>,           // free text for readers; never checked
     supersedes: Option<DecisionId>,
+    brief: Option<BriefRef>,           // from 1.0: the brief question it answers, `br-4c9e21a#D1`
     body: String,
 }
 enum RecordStatus { Proposed, Accepted, Superseded, Rejected }
@@ -190,6 +191,110 @@ struct ParsedRecord {
 
 - A record is any Markdown file with frontmatter in a node's `decisions/` folder. A file there with no frontmatter, such as a README, isn't a record and isn't checked. A record's file name, `YYYY-MM-DD-topic.md`, is a convention that `check` doesn't enforce, because frontmatter is the source of truth.
 - Records are read from the same snapshot as nodes, so they come from the working tree or a commit as nodes do.
+
+## Decision briefs (1.0)
+
+```rust
+struct BriefId(String);                // "br-" + exactly 7 lowercase hex
+struct BriefIdPrefix(String);          // CLI input only: "br-" + 4 to 7 hex, with `show`, `brief render` and `briefs`
+enum NodeSelector { Id(NodeIdPrefix), Decision(DecisionIdPrefix), Brief(BriefIdPrefix), Path(TreePath) }
+struct QuestionId(String);             // "D" + a number from 1, unique in its brief
+struct OptionId(char);                 // one lowercase letter, unique in its question
+struct BriefRef { brief: BriefId, question: QuestionId }   // written `br-4c9e21a#D1`
+
+struct Brief {
+    id: BriefId,
+    node: NodeId,                      // must be the node whose `briefs/` folder holds the brief
+    title: NonEmptyString,             // double-quoted
+    topic: Topic,                      // kebab case; the brief's folder name, or a warning
+    status: BriefStatus,
+    round: NonZeroU32,                 // default 1
+    supersedes: Option<BriefId>,
+    date: Date,
+    intro: String,                     // Markdown before the first question
+    questions: Vec<Question>,          // at least one
+}
+enum BriefStatus { Open, Decided, Withdrawn, Superseded }
+struct Question {
+    id: QuestionId,
+    text: NonEmptyString,              // the heading after "D1. "
+    line: u32,
+    blocks: Option<String>,
+    pick: Pick,                        // default One
+    other: bool,                       // default true
+    reversible: Option<bool>,
+    drivers: Vec<String>,
+    context: String,                   // Markdown: reference material, never a choice
+    recommendation: Option<String>,    // Markdown after **Recommendation.**
+    options: Vec<Choice>,              // at least two; at most one recommended
+}
+enum Pick { One, Any }
+struct Choice {
+    id: OptionId,
+    label: NonEmptyString,
+    recommended: bool,                 // the heading ends with "(recommended)"
+    evidence: Option<Evidence>,
+    detail: String,                    // Markdown
+}
+enum Evidence { Sketch, Mockup, Prototype, Spike, Measurement }
+enum Media { Image(RepoPath), Video(RepoPath), Page(RepoPath) }   // derived from local links when the page renders
+struct ParsedBrief {
+    file: TreePath,                    // the brief.md
+    id: Option<BriefId>,               // set whenever `id` parses, so references to it resolve
+    brief: Option<Brief>,
+    findings: Vec<Finding>,
+    keys: Vec<Key>,
+}
+
+// Problem gains, all errors except the last five:
+//   MalformedBriefId(String), DuplicateBriefId { also_in: TreePath }, UnknownBriefStatus(String),
+//   BriefNodeNotFound(NodeId), BriefInWrongFolder { node: NodeId }, SupersededBriefNotFound(BriefId),
+//   NoQuestions, MalformedQuestionHeading, MalformedOptionHeading,
+//   DuplicateQuestionId(QuestionId), DuplicateOptionId(OptionId), TooFewOptions, RecommendedTwice,
+//   UnknownFactValue { key: String, value: String },
+//   MalformedBriefRef(String), BriefRefNotFound(BriefId), BriefQuestionNotFound(BriefRef),
+//   NodeInReservedFolder { id: NodeId, folder: String },   // a node ID under a `decisions/` or `briefs/` folder, named `folder`
+//   BriefTopicMismatch { folder: String },          // warning
+//   QuestionWithoutRecommendation(QuestionId),      // warning
+//   DecidedQuestionUnrecorded(QuestionId),          // warning: a `decided` brief's question has no accepted record
+//   UnknownFact(String),                            // warning, as an unknown frontmatter field is
+//   BriefRenderStale,                               // warning: `index.html` came from another `brief.md` or page app
+// Field gains Round; MissingField, EmptyField, UnquotedField and WrongType cover the brief fields.
+```
+
+- A brief is a `brief.md` with frontmatter in a folder directly under a node's `briefs/` folder. Every other file under `briefs/` is the brief's media or answers, which `check` scans only for broken links, node IDs and Markdown that isn't UTF-8.
+- Questions and options are found by their headings, read with `pulldown-cmark`, so a heading inside a code block doesn't count. Text between a question heading and its first option heading belongs to the question. A list at the start of a question, or of an option, holds its facts when every item is one `Key: value` line, and either at least one name is known, in any capitals, or every name starts with a capital.
+- A brief's links are checked as a supporting doc's are, so a missing image or prototype is a `broken_link`.
+- The page's source hash is FNV-1a 64 of the page app's version followed by `brief.md`'s bytes, written into `index.html`. `BriefRenderStale` compares it, so a page rendered by an older app is stale too. A hash works on a commit read with `--ref` as well as on the working tree, and a brief with no `index.html` gets no warning.
+- Briefs are read from the same snapshot as nodes and records.
+
+### Local site page data (1.0)
+
+The binary builds one page-data object per page of the [local site](local-site/local-site.md). The app parses it with Zod as a union on `view`.
+
+```rust
+enum PageData {
+    Index { tree: String, briefs: BriefsJson },                       // the `briefs --json` object
+    Brief { brief: ShowBriefJson, html: BriefHtml },                  // `show <br-id> --json`, plus each Markdown field as HTML
+    Node { node: ShowNodeJson, html: String, children: Vec<NodeLine>, records: Vec<RecordLine>, briefs: Vec<BriefLine> },
+    Record { record: ShowRecordJson, html: String, brief: Option<BriefQuestionLink> },
+    Doc { path: TreePath, owner: Option<NodeId>, html: String },
+}
+struct QuestionRecord { id: DecisionId, title: String, status: DecisionStatus, file: TreePath }   // each of `questions[].records` in `show br-`
+
+// Kept by the page in the browser's local storage under `mfd:brief:<br-id>`, never by the binary.
+struct SavedAnswer {
+    question: QuestionId,
+    question_text: String,             // as answered; a different current text flags the question as reworded
+    answer: Answer,
+    picked_labels: Vec<String>,        // as answered; a missing or renamed option is flagged, not dropped
+    notes: String,
+}
+enum Answer { Pick(Vec<OptionId>), PickWithChanges(OptionId, String), Other(String), Revise(String), Defer }
+```
+
+- Each `html` field comes from the binary's renderer, never the app, with raw HTML shown as text.
+- A question with an accepted record isn't counted in the answer block's `Answered: n of m` and isn't in the block. The block ends with `General notes:` lines only when the engineer wrote some.
 
 ## Where the tree is read from (M2)
 

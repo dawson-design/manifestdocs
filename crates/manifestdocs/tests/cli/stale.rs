@@ -1102,8 +1102,8 @@ fn leaves_out_a_child_node_that_moved_since_the_baseline() {
     assert_eq!(run.code, 0);
 }
 
-/// The root node owns every file in the tree except its child nodes, decision records and
-/// the tree's config.
+/// The root node owns every file in the tree except its child nodes, decision records,
+/// decision briefs and the tree's config.
 #[test]
 fn watches_the_files_the_root_node_owns() {
     let mut files = files("", "", "");
@@ -1117,6 +1117,9 @@ fn watches_the_files_the_root_node_owns() {
     edit_search(&fixture, "", "");
     fs::create_dir_all(fixture.path("decisions")).unwrap();
     fs::write(fixture.path("decisions/2026-10-10-scope.md"), "# Scope\n").unwrap();
+    fs::create_dir_all(fixture.path("briefs/scope")).unwrap();
+    fs::write(fixture.path("briefs/scope/brief.md"), "# Scope\n").unwrap();
+    fs::write(fixture.path("briefs/scope/flow.svg"), "<svg/>\n").unwrap();
     publish(&fixture, "", LATER);
     planned_issue(&fixture, &first);
     let unchanged = fixture.run_with_gh("", &["stale"]);

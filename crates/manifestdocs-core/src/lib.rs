@@ -1,9 +1,13 @@
-//! Tree parsing, links, decision records, context assembly and checks for Manifest Docs.
+//! Tree parsing, links, decision records and briefs, context assembly and checks for Manifest
+//! Docs.
 
+pub mod brief;
+mod brief_body;
 pub mod check;
 pub mod config;
 pub mod context;
 pub mod copied;
+mod cross_file;
 pub mod decide;
 pub mod decisions;
 pub mod finding;
