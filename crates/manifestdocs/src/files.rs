@@ -26,10 +26,9 @@ pub enum DocsSource {
     /// `origin/HEAD`, or the `--ref` given.
     Commit {
         reference: String,
-        /// The short ID.
-        commit: String,
-        /// `YYYY-MM-DD`.
-        date: String,
+        /// The commit `reference` named when the tree was read. Every later read uses it, so
+        /// a fetch while the command runs can't mix in another commit.
+        commit: git::Commit,
     },
 }
 
@@ -123,11 +122,7 @@ fn at_commit(roots: Roots, reference: String, shown: &str) -> Result<Docs> {
             blobs: blobs.collect(),
             reader: RefCell::new(git::Blobs::open(&clone)?),
         },
-        source: DocsSource::Commit {
-            reference,
-            commit: commit.short,
-            date: commit.date,
-        },
+        source: DocsSource::Commit { reference, commit },
         roots,
     })
 }
@@ -158,9 +153,9 @@ impl Docs {
     fn at(&self) -> String {
         match &self.source {
             DocsSource::WorkingTree => String::new(),
-            DocsSource::Commit {
-                reference, commit, ..
-            } => format!(" in `{reference}` @ {commit}"),
+            DocsSource::Commit { reference, commit } => {
+                format!(" in `{reference}` @ {}", commit.short)
+            }
         }
     }
 }

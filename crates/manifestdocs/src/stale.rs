@@ -190,11 +190,11 @@ impl History {
         let clone = docs.roots.repo_root.clone();
         let shown = relative(&clone, cwd);
         has_full_history(docs, cwd, &shown)?;
-        let head_name = match &docs.source {
-            DocsSource::Commit { reference, .. } => reference.clone(),
-            DocsSource::WorkingTree => "HEAD".to_owned(),
+        // The commit whose tree was read, rather than the ref again, which a fetch can move.
+        let (head_name, head) = match &docs.source {
+            DocsSource::Commit { reference, commit } => (reference.clone(), commit.clone()),
+            DocsSource::WorkingTree => ("HEAD".to_owned(), resolve(&clone, &shown, "HEAD")?),
         };
-        let head = resolve(&clone, &shown, &head_name)?;
         Ok(Self {
             clone,
             shown,
