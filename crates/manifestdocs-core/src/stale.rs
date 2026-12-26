@@ -13,7 +13,7 @@ use crate::refs::IssueRef;
 use crate::tree::{Entry, Tree};
 use crate::work::{
     Fetched, Issue, IssueBody, IssueKey, IssueLinks, IssueState, SubIssue, Takeovers, Unreadable,
-    takeovers,
+    entry_work, takeovers,
 };
 
 /// The docs version an issue was planned against.
@@ -39,19 +39,17 @@ pub enum Linked<'a> {
     /// couldn't return.
     Unread {
         node: &'a Entry,
-        reference: Option<&'a IssueRef>,
+        reference: Option<IssueRef>,
         why: &'a Unreadable,
     },
 }
 
-/// The issues to read from GitHub, with their sub-issues: every node's `work`, and each
-/// issue in `named` whose `feature:` line names a node in the tree.
-pub fn issues_to_read(tree: &Tree, named: &[IssueBody]) -> Vec<IssueRef> {
-    let nodes = tree
-        .entries
-        .values()
-        .filter_map(|entry| entry.node.as_ref().ok());
-    let work = nodes.flat_map(|node| node.work.iter().cloned());
+/// The issues to read from GitHub, with their sub-issues: every node's `work`, even a node
+/// with frontmatter errors, and each issue in `named` whose `feature:` line names a node in
+/// the tree.
+pub fn issues_to_read(tree: &Tree, snapshot: &Snapshot, named: &[IssueBody]) -> Vec<IssueRef> {
+    let entries = tree.entries.values();
+    let work = entries.flat_map(|entry| entry_work(snapshot, entry));
     let by_node = named_by_node(tree, named);
     let named = by_node.into_values().flatten().cloned();
     work.chain(named).collect()
@@ -74,27 +72,26 @@ fn named_by_node<'a>(tree: &Tree, named: &'a [IssueBody]) -> BTreeMap<NodeId, Ve
 
 /// Each node's linked issues, nodes in outline order, each node's `work` then the issues that
 /// name it, each followed by its sub-issues. A sub-issue that a deeper node lists in `work`
-/// belongs to that node, with its sub-issues. Closed issues are left out, and an issue
-/// reached twice for one node is listed once.
+/// belongs to that node, with its sub-issues, even when that node has frontmatter errors.
+/// Closed issues are left out, and an issue reached twice for one node is listed once.
 pub fn linked_issues<'a>(
     tree: &'a Tree,
+    snapshot: &Snapshot,
     fetched: &'a Fetched,
     named: &'a [IssueBody],
 ) -> Vec<Linked<'a>> {
     let by_node = named_by_node(tree, named);
     let mut linked = Vec::new();
     for (_, entry) in tree.outline(&TreePath::default(), None) {
-        let Ok(node) = &entry.node else {
-            continue;
-        };
+        let work = entry_work(snapshot, entry);
         let named = by_node.get(&entry.id).into_iter().flatten().copied();
         let walk = Walk {
             node: entry,
             fetched,
-            takeovers: takeovers(tree, entry, node),
+            takeovers: takeovers(tree, snapshot, entry),
         };
         let mut seen = BTreeSet::new();
-        for root in node.work.iter().chain(named) {
+        for root in work.iter().chain(named) {
             walk.visit(root, true, &mut seen, &mut linked);
         }
     }
@@ -110,7 +107,7 @@ struct Walk<'a> {
 impl<'a> Walk<'a> {
     fn visit(
         &self,
-        reference: &'a IssueRef,
+        reference: &IssueRef,
         root: bool,
         seen: &mut BTreeSet<IssueKey>,
         linked: &mut Vec<Linked<'a>>,
@@ -145,10 +142,10 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn unread(&self, reference: Option<&'a IssueRef>, why: &'a Unreadable) -> Linked<'a> {
+    fn unread(&self, reference: Option<&IssueRef>, why: &'a Unreadable) -> Linked<'a> {
         Linked::Unread {
             node: self.node,
-            reference,
+            reference: reference.cloned(),
             why,
         }
     }

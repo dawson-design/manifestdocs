@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use anyhow::{Context as _, Result, anyhow, bail};
 use manifestdocs_core::check::Snapshot;
 use manifestdocs_core::config::TreeConfig;
+use manifestdocs_core::finding::Finding;
 use manifestdocs_core::paths::{RepoPath, TreePath};
 use manifestdocs_core::refs::{Host, IssueRef};
 use manifestdocs_core::stale::{
@@ -40,10 +41,10 @@ pub fn run(json: bool) -> Result<ExitCode> {
     };
     let mut history = History::open(&docs, &cwd)?;
     let named = search(&github.host, &tree.config, &snapshot)?;
-    let to_read = issues_to_read(&tree, &named);
+    let to_read = issues_to_read(&tree, &snapshot, &named);
     let fields = gh::Fields::WithText;
     let fetched = gh::fetch_hierarchy(&github.host, &to_read, &Takeovers::new(), fields)?;
-    let linked = linked_issues(&tree, &fetched, &named);
+    let linked = linked_issues(&tree, &snapshot, &fetched, &named);
     if linked.iter().any(needs_default_branch) {
         history.read_default_branch()?;
     }
@@ -240,7 +241,7 @@ impl History {
                 why,
             } => Checked {
                 node,
-                reference: *reference,
+                reference: reference.as_ref(),
                 issue: None,
                 outcome: Outcome::Unread(why),
             },
@@ -263,6 +264,9 @@ impl History {
         node: &Entry,
         baseline: &'a Baseline,
     ) -> Result<Outcome<'a>> {
+        if let Err(errors) = &node.node {
+            return Ok(Outcome::NotChecked(node_errors(errors)));
+        }
         let since = match self.since(baseline)? {
             Ok(since) => since,
             Err(why) => return Ok(Outcome::NotChecked(why)),
@@ -413,6 +417,21 @@ impl History {
         let files = git::diff_summary(&self.clone, base, &latest.id, paths)?;
         Ok(Compared::Changed { latest, files })
     }
+}
+
+/// Why an issue of a node with frontmatter errors isn't compared, as `work` and `context`
+/// stop at such a node: its errors, in line order.
+fn node_errors(errors: &[Finding]) -> String {
+    let mut errors: Vec<&Finding> = errors.iter().collect();
+    errors.sort_by_key(|finding| finding.line);
+    let errors: Vec<String> = errors
+        .iter()
+        .map(|finding| match finding.line {
+            Some(line) => format!("line {line}: {}", finding.problem),
+            None => finding.problem.to_string(),
+        })
+        .collect();
+    format!("its node's frontmatter has errors: {}", errors.join("; "))
 }
 
 /// Fails when the tree isn't in git, or its clone, which `shown` names, is shallow.

@@ -396,6 +396,58 @@ fn applies_a_sub_issue_that_a_deeper_node_lists_to_that_node() {
     assert_eq!(run.code, 0);
 }
 
+/// Filters' `title` isn't quoted. It still takes the sub-issue it lists from Search, whose
+/// files leave out its folder, and lists its issues with its errors.
+#[test]
+fn lists_the_issues_of_a_deeper_node_with_frontmatter_errors_as_not_checked() {
+    let broken = "---\nid: fd-000003\ntitle: Filters\nstatus: draft\nsummary: \"S.\"\nwork: [acme/docs#58, acme/docs#70]\n---\n";
+    let mut files = files("", "acme/docs#41", "");
+    files.retain(|(path, _)| path != "search/filters/filters.md");
+    files.push(("search/filters/filters.md".to_owned(), broken.to_owned()));
+    let (fixture, first) = docs_with("stale-deeper-broken", &files);
+    edit_search(&fixture, "", "acme/docs#41");
+    let later = publish(&fixture, "", LATER);
+    let current = planned_against(&later);
+    let old = planned_against(&first);
+    let details = |title, body, sub_issues, parent| GhIssue {
+        title,
+        body,
+        sub_issues,
+        parent,
+        ..GhIssue::default()
+    };
+    issue(
+        &fixture,
+        41,
+        details("Recipe search", &current, &["acme/docs#58"], None),
+    );
+    issue(
+        &fixture,
+        58,
+        details("Search filters", &old, &[], Some("acme/docs#41")),
+    );
+    issue(&fixture, 70, details("Filter chips", &old, &[], None));
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    let block = |issue: &str| {
+        format!(
+            "{issue}\n  \
+             filters (fd-000003, has problems)  search/filters/filters.md\n  \
+             can't check it: its node's frontmatter has errors: line 3: `title` must be double-quoted\n"
+        )
+    };
+    assert_eq!(
+        run.stdout,
+        format!(
+            "{}\n{}\n3 open issues: none stale, 2 not checked\n",
+            block("acme/docs#58 Search filters"),
+            block("acme/docs#70 Filter chips")
+        )
+    );
+    assert_eq!(run.code, 1);
+}
+
 #[test]
 fn reports_a_spec_ref_that_isnt_a_commit_in_the_docs_clone() {
     let (fixture, _) = docs("stale-bad-ref", "acme/docs#41", "");
