@@ -26,7 +26,7 @@ use crate::gh;
 use crate::git::{self, Commit, FileChange, Lines, PathSet};
 use crate::json;
 use crate::locate::locate;
-use crate::report::{plural, relative, write_stdout};
+use crate::report::{plural, printable, relative, write_stdout};
 use crate::work::reason;
 
 /// Reads the docs as `work` does: the default branch from another repo, and the checked-out
@@ -477,9 +477,9 @@ fn push_block(item: &Checked, context: &Context, out: &mut String) {
     let reference = item
         .reference
         .map_or("unknown sub-issue".into(), ToString::to_string);
-    let title = item
-        .issue
-        .map_or(String::new(), |issue| format!(" {}", issue.title));
+    let title = item.issue.map_or(String::new(), |issue| {
+        format!(" {}", printable(&issue.title))
+    });
     let heading = context.tree.heading(item.node);
     let _ = writeln!(out, "{reference}{title}");
     let _ = writeln!(out, "  {heading}  {}", context.node_file(item.node));

@@ -394,12 +394,7 @@ fn sub_issue_page(issues: &[&str], next: Option<String>) -> String {
 
 /// `text` as a JSON string.
 fn json(text: &str) -> String {
-    let escaped = text
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r");
-    format!("\"{escaped}\"")
+    serde_json::to_string(text).expect("a string is JSON")
 }
 
 // Logs each call, then answers a read-only `api graphql` request from the fixture's files:

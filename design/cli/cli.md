@@ -30,7 +30,7 @@ Paths on the command line and in output are relative to the current folder, so a
 
 ## Output
 
-- **Text** for people, the default in a terminal.
+- **Text** for people, the default in a terminal. `work` and `stale` print each control character in an issue title as U+FFFD, so an escape sequence in it can't clear the screen or change the terminal's title. JSON keeps the title as GitHub sent it.
 - **`--json`** for scripts and tooling, with a documented, versioned schema. See [JSON output](#json-output).
 - **`--format md --budget <tokens>`** for agents; see [agent context](../context/context.md).
 
