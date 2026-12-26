@@ -644,6 +644,39 @@ fn reports_a_spec_ref_outside_the_history_read_as_not_checked() {
     assert_eq!(run.code, 1);
 }
 
+/// Inside the docs clone, `stale` reads `HEAD`, and an issue without a spec-ref is planned
+/// against the default branch. A clone behind `origin/HEAD` lacks that commit in its history,
+/// so comparing with it would miss changes or count `origin`'s.
+#[test]
+fn reports_a_creation_time_commit_outside_the_history_read_as_not_checked() {
+    let (fixture, first) = docs("stale-behind", "acme/docs#41", "");
+    edit_search(&fixture, "", "acme/docs#41");
+    let later = publish(&fixture, "", LATER);
+    let behind = ["checkout", "-q", "-b", "behind", &first];
+    git(&fixture, "", &behind, LATER);
+    let details = GhIssue {
+        title: "Recipe search",
+        created_at: Some("2026-10-12T09:00:00Z"),
+        ..GhIssue::default()
+    };
+    issue(&fixture, 41, details);
+
+    let run = fixture.run_with_gh("", &["stale"]);
+
+    assert_eq!(
+        run.stdout,
+        format!(
+            "acme/docs#41 Recipe search\n  \
+             Search (fd-000002, draft)  search/search.md\n  \
+             can't check it: its creation-time commit `{}` isn't in the history of `HEAD`\n\
+             \n\
+             1 open issue: none stale, 1 not checked\n",
+            short(&fixture, "", &later)
+        )
+    );
+    assert_eq!(run.code, 1);
+}
+
 #[test]
 fn fails_in_a_shallow_clone() {
     let (fixture, _) = docs("stale-shallow", "acme/docs#41", "");

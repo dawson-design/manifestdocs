@@ -280,12 +280,27 @@ impl History {
     }
 
     /// The commit an issue was planned against, `None` when no docs commit is older than the
-    /// issue, or why its `spec-ref` can't be used.
+    /// issue, or why that commit can't be used.
     fn since(&mut self, baseline: &Baseline) -> Result<Result<Option<Commit>, String>> {
         match baseline {
             Baseline::SpecRef(spec_ref) => Ok(self.spec_ref(spec_ref)?.map(Some)),
-            Baseline::Created(time) => Ok(Ok(self.before(time)?)),
+            Baseline::Created(time) => self.created(time),
         }
+    }
+
+    /// Inside the docs clone, the default branch's commit before `time` can be outside the
+    /// history of `HEAD`, when the branch checked out is behind it or has diverged, so it
+    /// isn't used, as a `spec-ref` there isn't.
+    fn created(&mut self, time: &str) -> Result<Result<Option<Commit>, String>> {
+        let Some(commit) = self.before(time)? else {
+            return Ok(Ok(None));
+        };
+        if git::is_ancestor(&self.clone, &commit.id, &self.head.id)? {
+            return Ok(Ok(Some(commit)));
+        }
+        let (short, head) = (&commit.short, &self.head_name);
+        let why = format!("its creation-time commit `{short}` isn't in the history of `{head}`");
+        Ok(Err(why))
     }
 
     /// A `spec-ref` outside the history read, such as on a branch that was squash-merged or
