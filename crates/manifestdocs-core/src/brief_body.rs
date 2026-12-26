@@ -366,13 +366,26 @@ impl BodyReader<'_> {
         })?;
         let range = blocks[index].range();
         skipped.push(range.clone());
-        let text = self.body[lead.end..range.end].trim();
+        let text = self.body[lead.end..range.end].trim_start_matches(['.', ':']);
+        let text = text.trim();
         if !text.is_empty() {
             return Some(text.to_owned());
         }
         let next = blocks.get(index + 1).filter(|next| next.can_recommend())?;
         skipped.push(next.range().clone());
-        Some(self.body[next.range().clone()].trim().to_owned())
+        Some(self.block_text(next).to_owned())
+    }
+
+    /// The block's Markdown. A list keeps its first item's indent, so its items stay siblings.
+    fn block_text(&self, block: &Block) -> &str {
+        let range = block.range();
+        match block {
+            Block::List { .. } => {
+                let line_start = self.body[..range.start].rfind('\n').map_or(0, |at| at + 1);
+                self.body[line_start..range.end].trim_end()
+            }
+            Block::Paragraph { .. } | Block::Other { .. } => self.body[range.clone()].trim(),
+        }
     }
 
     /// The Markdown in `range` outside the `skipped` ranges, with a blank line between parts.
@@ -780,6 +793,39 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn keeps_the_items_of_an_indented_recommendation_list_siblings() {
+        let list = "  - (b)\n  - fast\n    - on a phone";
+
+        let (problems, recommendation, context) =
+            recommendation_in(&format!("**Recommendation.**\n\n{list}\n\nAfter."));
+
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(recommendation.as_deref(), Some(list));
+        assert_eq!(context, "After.");
+    }
+
+    #[test]
+    fn reads_punctuation_after_a_bold_recommendation_as_part_of_the_lead() {
+        for text in [
+            "**Recommendation**: (b), fast.",
+            "**Recommendation**. (b), fast.",
+            "**Recommendation**:\n\n(b), fast.",
+            "**Recommendation**.\n\n  (b), fast.",
+        ] {
+            let read = recommendation_in(text);
+
+            let expected = (Vec::new(), Some("(b), fast.".to_owned()), String::new());
+            assert_eq!(read, expected, "{text}");
+        }
+
+        let (problems, recommendation, _) = recommendation_in("**Recommendation**:");
+
+        let id = QuestionId::parse("D1").expect("a question ID");
+        assert_eq!(problems, [(1, Problem::QuestionWithoutRecommendation(id))]);
+        assert_eq!(recommendation, None);
     }
 
     #[test]
