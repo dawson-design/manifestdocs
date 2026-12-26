@@ -177,17 +177,22 @@ impl Blobs {
         })
     }
 
-    /// The contents of blob `id`. After an error the process's output can be out of step,
-    /// so it reads nothing more.
+    /// The contents of blob `id`. A blob the clone lacks leaves the process's output in step,
+    /// so it reads on. After any other error the output can be out of step, so it reads
+    /// nothing more.
     pub fn read(&mut self, id: &str) -> Result<Vec<u8>> {
-        let contents = self.exchange(id);
-        if contents.is_err() {
-            self.input.take();
+        match self.exchange(id) {
+            Ok(Some(contents)) => Ok(contents),
+            Ok(None) => bail!("the clone doesn't have blob {id}, and manifestdocs never fetches"),
+            Err(error) => {
+                self.input.take();
+                Err(error)
+            }
         }
-        contents
     }
 
-    fn exchange(&mut self, id: &str) -> Result<Vec<u8>> {
+    /// The blob's contents, or `None` when git answers that the clone doesn't have it.
+    fn exchange(&mut self, id: &str) -> Result<Option<Vec<u8>>> {
         let input = self.input.as_mut().context("`git cat-file` has stopped")?;
         writeln!(input, "{id}")
             .and_then(|()| input.flush())
@@ -196,16 +201,14 @@ impl Blobs {
         self.output.read_line(&mut header)?;
         let size = match header.trim_end().split(' ').collect::<Vec<_>>()[..] {
             [_, "blob", size] => size.parse::<usize>()?,
-            [_, "missing"] => {
-                bail!("the clone doesn't have blob {id}, and manifestdocs never fetches")
-            }
+            [_, "missing"] => return Ok(None),
             _ => bail!("can't read blob {id}: {}", header.trim_end()),
         };
         // The contents, then a newline.
         let mut contents = vec![0; size + 1];
         self.output.read_exact(&mut contents)?;
         contents.truncate(size);
-        Ok(contents)
+        Ok(Some(contents))
     }
 }
 
@@ -590,6 +593,26 @@ mod tests {
             timed_out("status"),
             "`git status` didn't finish within 10 minutes, so it was stopped"
         );
+    }
+
+    #[test]
+    fn reads_on_after_a_blob_the_clone_lacks() {
+        let repo = Repo::new("blobs");
+        repo.write("a.md", b"1\n");
+        let date = "2026-10-01T10:00:00Z";
+        let commit = repo.commit(date);
+        let blob = repo.git(&["rev-parse", &format!("{commit}:a.md")], date);
+        let missing = "0123456789abcdef0123456789abcdef01234567";
+        let mut blobs = Blobs::open(&repo.0).unwrap();
+
+        let lacked = blobs.read(missing).unwrap_err().to_string();
+        let found = blobs.read(&blob).unwrap();
+
+        assert_eq!(
+            lacked,
+            format!("the clone doesn't have blob {missing}, and manifestdocs never fetches")
+        );
+        assert_eq!(found, b"1\n");
     }
 
     #[test]

@@ -140,13 +140,16 @@ fn working_tree(roots: Roots, tracked: BTreeSet<RepoPath>) -> Docs {
 impl Docs {
     /// The text of the file at `path`, which fails when it's missing or isn't UTF-8.
     fn read(&self, path: &RepoPath) -> Result<String> {
+        Ok(String::from_utf8(self.bytes(path)?)?)
+    }
+
+    /// The bytes of the file at `path`, which fails when it's missing.
+    fn bytes(&self, path: &RepoPath) -> Result<Vec<u8>> {
         match &self.files {
-            Files::WorkingTree { .. } => Ok(fs::read_to_string(
-                self.roots.repo_root.join(path.as_str()),
-            )?),
+            Files::WorkingTree { .. } => Ok(fs::read(self.roots.repo_root.join(path.as_str()))?),
             Files::Commit { blobs, reader } => {
                 let blob = blobs.get(path).context("not in the commit")?;
-                Ok(String::from_utf8(reader.borrow_mut().read(blob)?)?)
+                reader.borrow_mut().read(blob)
             }
         }
     }
@@ -187,14 +190,25 @@ pub fn tree_and_snapshot(docs: &Docs, cwd: &Path) -> Result<(Tree, Snapshot)> {
     Ok((read_tree(&config, &snapshot), snapshot))
 }
 
-/// Reads the docs a node links to into `snapshot`. A doc that can't be read as UTF-8 text is
-/// skipped, so `context` lists it rather than failing.
-pub fn read_linked_docs(snapshot: &mut Snapshot, paths: &[RepoPath], docs: &Docs) {
+/// Reads the docs a node links to into `snapshot`. A doc that isn't UTF-8 text is skipped, so
+/// `context` lists it rather than failing. Any other failure, such as a blob a partial clone
+/// lacks, is an error that names the file and the version read.
+pub fn read_linked_docs(
+    snapshot: &mut Snapshot,
+    paths: &[RepoPath],
+    docs: &Docs,
+    cwd: &Path,
+) -> Result<()> {
     for path in paths {
-        if let Ok(text) = docs.read(path) {
+        let bytes = docs.bytes(path).with_context(|| {
+            let file = relative(&docs.roots.repo_root.join(path.as_str()), cwd);
+            format!("can't read {file}{}", docs.at())
+        })?;
+        if let Ok(text) = String::from_utf8(bytes) {
             snapshot.markdown.insert(path.clone(), text);
         }
     }
+    Ok(())
 }
 
 /// Lists the repo's files and reads the tree's Markdown. A file that isn't UTF-8 goes in

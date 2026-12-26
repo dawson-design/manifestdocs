@@ -563,6 +563,62 @@ fn names_the_commit_when_the_clone_lacks_a_file() {
     assert_eq!(run.code, 2);
 }
 
+/// Links Search to `search/ranking.md`, holding `doc`, on `main` and pushes it. Returns the
+/// short commit.
+fn link_ranking(fixture: &Fixture, doc: &[u8]) -> String {
+    git(fixture, "work/docs", &["checkout", "-q", "-f", "main"]);
+    let linked = format!("{}[ranking](ranking.md)\n", node("fd-7c2e41", "Search"));
+    fs::write(fixture.path("work/docs/search/search.md"), linked).unwrap();
+    fs::write(fixture.path("work/docs/search/ranking.md"), doc).unwrap();
+    let main = commit(fixture, "Link the ranking rules");
+    git(fixture, "work/docs", &["push", "-q", "origin", "main"]);
+    main
+}
+
+/// A linked doc the clone lacks fails as a node file does, rather than leaving the context
+/// without it and without every doc read after it.
+#[test]
+fn names_the_commit_when_the_clone_lacks_a_linked_doc() {
+    let (fixture, _, _) = workspace("source-missing-linked-doc");
+    let main = link_ranking(&fixture, b"# Ranking\n\nBy rating.\n");
+    let blob = git(
+        &fixture,
+        "work/docs",
+        &["rev-parse", "main:search/ranking.md"],
+    );
+    let object = format!("work/docs/.git/objects/{}/{}", &blob[..2], &blob[2..]);
+    fs::remove_file(fixture.path(&object)).unwrap();
+
+    let run = fixture.run("work/web", &["context", "fd-7c2e41"]);
+
+    assert_eq!(
+        run.stderr,
+        format!(
+            "error: can't read ../docs/search/ranking.md in `origin/main` @ {main}: \
+             the clone doesn't have blob {blob}, and manifestdocs never fetches\n"
+        )
+    );
+    assert_eq!(run.stdout, "");
+    assert_eq!(run.code, 2);
+}
+
+#[test]
+fn lists_a_linked_doc_in_a_commit_that_isnt_utf8() {
+    let (fixture, _, _) = workspace("source-linked-doc-not-utf8");
+    link_ranking(&fixture, b"caf\xe9\n");
+
+    let run = fixture.run("work/web", &["context", "fd-7c2e41"]);
+
+    assert!(
+        run.stdout
+            .contains("\n## Other links\n\n- ../docs/search/ranking.md\n"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+    assert_eq!(run.code, 0);
+}
+
 #[test]
 fn fails_when_git_cant_run_for_a_docs_clone() {
     let (fixture, _, _) = workspace("source-no-git");
