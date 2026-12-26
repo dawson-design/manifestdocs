@@ -274,6 +274,42 @@ fn lists_a_linked_doc_it_cant_read() {
 }
 
 #[test]
+fn lists_a_linked_brief_and_its_answers_by_path_without_their_options() {
+    let search = format!(
+        "{}See the [layout brief](briefs/layout/brief.md) and its [answers](briefs/layout/answers.md).\n",
+        node("fd-0a0002", "Search")
+    );
+    let brief = "---\nid: br-4c9e21a\nnode: fd-0a0002\ntitle: \"Search results layout\"\ntopic: layout\nstatus: open\ndate: 2026-11-09\n---\n\n\
+## D1. How should results be laid out?\n\n**Recommendation.** (b), because the prototype held up.\n\n\
+### a. Dense list\n\n### b. Card grid (recommended)\n";
+    let answers = "D1. How should results be laid out?\nAnswer: (b) Card grid\n";
+    let fixture = Fixture::new(
+        "context-brief-link",
+        &[
+            ("docs/manifestdocs.yaml", "name: cookbook\n"),
+            ("docs/cookbook.md", &node("fd-0a0001", "Cookbook")),
+            ("docs/search/search.md", &search),
+            ("docs/search/briefs/layout/brief.md", brief),
+            ("docs/search/briefs/layout/answers.md", answers),
+        ],
+    );
+
+    let run = fixture.run("docs", &["context", "search"]);
+
+    assert!(
+        run.stdout.contains(
+            "\n## Other links\n\n- search/briefs/layout/brief.md\n- search/briefs/layout/answers.md\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    for option_text in ["Dense list", "Card grid", "prototype held up"] {
+        assert!(!run.stdout.contains(option_text), "{}", run.stdout);
+    }
+    assert_eq!(run.code, 0);
+}
+
+#[test]
 fn shows_the_root_node_once_when_it_is_the_target() {
     let fixture = cookbook("context-root", ENGINE);
 
