@@ -359,14 +359,18 @@ fn fetch_issues(
         let query = aliased_query(batch, "...issue");
         let query = format!("{query} {}", fragment(fields));
         let response = graphql(host, &repo_fields(&query, repo))?;
-        let read = |value: &Value, alias: &str| read_issue(value, alias, repo, &response);
+        let read = |value: &Value, alias: &str| match field_error(value, alias, &response) {
+            Some(message) => Some(Err(message)),
+            None => read_issue(value, alias, repo, &response).map(Ok),
+        };
         for (number, answer) in read_aliases(&response, batch, read).map_err(GhError::Failed)? {
             let taken = issue_ref(repo, number)
                 .is_some_and(|issue| takeovers.contains_key(&IssueKey::from(&issue)));
             let issue = match answer {
+                Answer::Found(Err(message)) => Err(Unreadable::Failed(message)),
                 // A deeper node takes its sub-issues, so only its first fetch is kept.
-                Answer::Found(read) if taken => Ok(read.0),
-                Answer::Found(read) => Ok(all_sub_issues(host, repo, number, read)?),
+                Answer::Found(Ok(read)) if taken => Ok(read.0),
+                Answer::Found(Ok(read)) => Ok(all_sub_issues(host, repo, number, read)?),
                 Answer::NotFound => Err(Unreadable::NotFound),
                 Answer::Failed(detail) => Err(Unreadable::Failed(detail)),
             };
@@ -473,6 +477,17 @@ fn read_issue(value: &Value, alias: &str, repo: &RepoRef, response: &Value) -> O
         text: issue_text(value),
     };
     Some(Read(issue, next_page(sub_issues)))
+}
+
+/// GitHub's message when it couldn't return the `subIssues` or `parent` of the issue at
+/// `alias`, which it sends as `null` with an error at that path. A `null` with no error is
+/// an issue with no sub-issues or no parent.
+fn field_error(value: &Value, alias: &str, response: &Value) -> Option<String> {
+    ["subIssues", "parent"].into_iter().find_map(|field| {
+        value.get(field).filter(|value| value.is_null())?;
+        let (_, message) = error_at(response, &["repository", alias, field])?;
+        Some(message)
+    })
 }
 
 /// The body and creation time, when the query asked for them.

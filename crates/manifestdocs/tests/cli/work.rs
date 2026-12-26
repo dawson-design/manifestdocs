@@ -1289,6 +1289,40 @@ fn marks_a_sub_issue_github_cant_return_on_the_first_page() {
 }
 
 #[test]
+fn marks_an_issue_whose_sub_issues_or_parent_github_cant_return_and_exits_1() {
+    let work = "acme/cookbook-docs#41, acme/cookbook-docs#42, acme/cookbook-docs#7";
+    let fixture = tree("work-null-fields", work);
+    let details = GhIssue {
+        title: "Recipe search",
+        sub_issues: &["acme/cookbook-docs#58"],
+        ..GhIssue::default()
+    };
+    issue(&fixture, "acme/cookbook-docs#41", details);
+    fixture.gh_field_error("github.com", "acme/cookbook-docs#41", "subIssues");
+    let details = GhIssue {
+        title: "Ranking",
+        parent: Some("acme/cookbook-docs#1"),
+        ..GhIssue::default()
+    };
+    issue(&fixture, "acme/cookbook-docs#42", details);
+    fixture.gh_field_error("github.com", "acme/cookbook-docs#42", "parent");
+    // A `null` with no error is still an issue with no parent and no sub-issues.
+    fixture.gh_issue("github.com", "acme/cookbook-docs#7");
+
+    let run = fixture.run_with_gh("", &["work", "fd-000002"]);
+
+    assert_eq!(
+        run.stdout,
+        "Feature (fd-000002, draft)\n\
+         - acme/cookbook-docs#41: can't read it on GitHub: Resource not accessible by integration\n\
+         - acme/cookbook-docs#42: can't read it on GitHub: Resource not accessible by integration\n\
+         - acme/cookbook-docs#7 Issue 7 (open)\n"
+    );
+    assert_eq!(run.stderr, "");
+    assert_eq!(run.code, 1);
+}
+
+#[test]
 fn ends_the_parent_chain_at_a_repo_gh_cant_access() {
     let fixture = tree("work-parent-repo-forbidden", "acme/cookbook-docs#58");
     issue(
