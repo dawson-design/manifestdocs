@@ -428,6 +428,31 @@ fn labels_issues_with_their_issue_type() {
     );
 }
 
+/// An escape sequence in a title could set the terminal's title, clear the screen or colour
+/// the lines after it.
+const CONTROL_TITLE: &str = "Recipe\u{1b}]0;owned\u{7} search\u{1b}[2J\u{9b}31m\t\r";
+
+#[test]
+fn prints_control_characters_in_a_title_from_github_as_replacement_characters() {
+    let fixture = tree("work-control-title", "acme/cookbook-docs#41");
+    let details = GhIssue {
+        title: CONTROL_TITLE,
+        ..GhIssue::default()
+    };
+    issue(&fixture, "acme/cookbook-docs#41", details);
+
+    let text = fixture.run_with_gh("", &["work", "fd-000002"]);
+    let json = fixture.run_with_gh("", &["work", "fd-000002", "--json"]);
+
+    assert_eq!(
+        text.stdout,
+        "Feature (fd-000002, draft)\n\
+         - acme/cookbook-docs#41 Recipe\u{fffd}]0;owned\u{fffd} search\u{fffd}[2J\u{fffd}31m\u{fffd}\u{fffd} (open)\n"
+    );
+    let json: Value = serde_json::from_str(&json.stdout).expect("stdout is one JSON object");
+    assert_eq!(json["data"]["work"][0]["title"], CONTROL_TITLE);
+}
+
 #[test]
 fn marks_a_work_item_that_isnt_an_issue_and_exits_1() {
     let fixture = tree(

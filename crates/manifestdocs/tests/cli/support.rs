@@ -446,12 +446,7 @@ fn search_response(nodes: &[String], next: Option<&str>, total: usize) -> String
 
 /// `text` as a JSON string.
 fn json(text: &str) -> String {
-    let escaped = text
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r");
-    format!("\"{escaped}\"")
+    serde_json::to_string(text).expect("a string is JSON")
 }
 
 // Logs each call, then answers a read-only `api graphql` request from the fixture's files:

@@ -16,7 +16,7 @@ use crate::files::{self, ByDefault};
 use crate::gh;
 use crate::json;
 use crate::locate::locate;
-use crate::report::write_stdout;
+use crate::report::{printable, write_stdout};
 use crate::show::{Paths, problems, select_node};
 
 /// Reads the docs as `context` does, from the default branch from another repo, since it
@@ -120,7 +120,7 @@ fn push_line(tree: &Tree, item: &WorkEntry, above: Option<(&RepoRef, usize)>, ou
             .collect();
         notes.push(format!("sub-issue of {}", chain.join(" > ")));
     }
-    let title = &issue.title;
+    let title = printable(&issue.title);
     let _ = write!(out, "{indent}- {reference} {title} ({})", notes.join(", "));
     if let Some(node) = item.listed_by {
         let _ = write!(out, ", listed by {} ({})", tree.name(node), node.id);

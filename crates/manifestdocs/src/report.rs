@@ -19,6 +19,17 @@ pub fn write_stdout(text: &str) -> Result<()> {
     }
 }
 
+/// `text` from GitHub, such as an issue title, with each control character replaced by
+/// U+FFFD for text output, since an escape sequence could clear the screen or rewrite the
+/// terminal's title. JSON output escapes them itself.
+pub fn printable(text: &str) -> String {
+    let replace = |c: char| match c.is_control() {
+        true => char::REPLACEMENT_CHARACTER,
+        false => c,
+    };
+    text.chars().map(replace).collect()
+}
+
 pub fn render(report: &Report, tree_root: &Path, cwd: &Path) -> String {
     let mut out = String::new();
     for finding in &report.findings {

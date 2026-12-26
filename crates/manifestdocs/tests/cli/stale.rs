@@ -494,6 +494,33 @@ fn marks_a_linked_issue_gh_cant_read() {
     assert_eq!(run.code, 1);
 }
 
+#[test]
+fn prints_control_characters_in_a_title_from_github_as_replacement_characters() {
+    let (fixture, _) = docs("stale-control-title", "acme/docs#41", "");
+    // An escape sequence in a title could set the terminal's title or clear the screen.
+    let title = "Recipe\u{1b}]0;owned\u{7} search\u{1b}[2J\u{9b}31m";
+    let details = GhIssue {
+        title,
+        body: "spec-ref: 0000000\n",
+        ..GhIssue::default()
+    };
+    issue(&fixture, 41, details);
+
+    let text = fixture.run_with_gh("", &["stale"]);
+    let json = fixture.run_with_gh("", &["stale", "--json"]);
+
+    assert_eq!(
+        text.stdout,
+        "acme/docs#41 Recipe\u{fffd}]0;owned\u{fffd} search\u{fffd}[2J\u{fffd}31m\n  \
+         Search (fd-000002, draft)  search/search.md\n  \
+         can't check it: its spec-ref `0000000` isn't a commit in the docs clone\n\
+         \n\
+         1 open issue: none stale, 1 not checked\n"
+    );
+    let json: Value = serde_json::from_str(&json.stdout).expect("JSON output");
+    assert_eq!(json["data"]["not_checked"][0]["title"], title);
+}
+
 /// From another repo, `stale` reads the docs clone's `origin/HEAD`, as `work` does, so a
 /// change on the branch the clone has checked out doesn't count until it merges.
 #[test]
