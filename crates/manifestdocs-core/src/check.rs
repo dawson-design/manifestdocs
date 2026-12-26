@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::brief::{brief_findings, read_briefs};
 use crate::config::{self, TreeConfig};
 use crate::finding::{Field, Finding, Problem, Severity};
-use crate::frontmatter::{self, Split};
+use crate::frontmatter::{self, Key, Split};
 use crate::id::NodeId;
 use crate::layout::{Layout, NodeFile, layout, reserved_folder};
 use crate::link::{LinkTarget, Targets, resolve};
 use crate::markdown::{Link, outline};
-use crate::node::{NodeLocation, ParsedNode, declared_id, read_node_file};
+use crate::node::{NodeLocation, ParsedNode, declared_id, read_node_file, scanned_id};
 use crate::paths::{RepoPath, TreePath};
 use crate::record::{read_records, record_findings};
 use crate::tokens::estimate;
@@ -281,18 +281,34 @@ fn stray_node_ids(snapshot: &Snapshot, layout: &Layout) -> Vec<Finding> {
         .filter(|file| !node_files.contains(file));
     others
         .filter_map(|file| {
-            let Split::Present(frontmatter) = frontmatter::split(markdown(snapshot, file)?) else {
-                return None;
-            };
-            let id = declared_id(&frontmatter)?;
-            let key = frontmatter.key(Field::Id.name());
+            let (id, line) = stray_id(file, markdown(snapshot, file)?)?;
             Some(Finding {
                 file: file.clone(),
-                line: Some(key.map_or(1, |key| key.line)),
+                line: Some(line),
                 problem: stray_node_id(file, id),
             })
         })
         .collect()
+}
+
+/// The node ID in `text`, the Markdown of `file`, and its line. Frontmatter that never closes
+/// is read only under a reserved folder, where nothing else reports the node.
+fn stray_id(file: &TreePath, text: &str) -> Option<(NodeId, u32)> {
+    match frontmatter::split(text) {
+        Split::Absent => None,
+        Split::Unclosed { keys } => {
+            reserved_folder(file)?;
+            Some((scanned_id(&keys)?, id_line(&keys)))
+        }
+        Split::Present(frontmatter) => {
+            Some((declared_id(&frontmatter)?, id_line(&frontmatter.keys)))
+        }
+    }
+}
+
+fn id_line(keys: &[Key]) -> u32 {
+    let key = keys.iter().find(|key| key.name == Field::Id.name());
+    key.map_or(1, |key| key.line)
 }
 
 fn stray_node_id(file: &TreePath, id: NodeId) -> Problem {

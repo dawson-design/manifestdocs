@@ -113,6 +113,29 @@ fn reports_each_node_in_a_briefs_folder_on_its_id_line() {
 }
 
 #[test]
+fn reports_a_node_in_a_reserved_folder_whose_frontmatter_never_closes() {
+    let root = node("fd-000001", "Demo");
+    let unclosed = "---\ntitle: \"Briefs\"\nid: fd-0000aa\n\n# Briefs\n";
+    let fixture = Fixture::new(
+        "briefs-node-unclosed",
+        &[
+            ("manifestdocs.yaml", "name: demo\n"),
+            ("demo.md", &root),
+            ("briefs/briefs.md", unclosed),
+        ],
+    );
+
+    let run = fixture.check("");
+
+    assert_eq!(
+        run.stdout,
+        "briefs/briefs.md:3: error: node ID `fd-0000aa` under a `briefs/` folder: a folder named `briefs` is never a node, nor is any folder in it\n\
+         \n1 node: 1 error\n"
+    );
+    assert_eq!(run.code, 1);
+}
+
+#[test]
 fn reports_a_node_in_a_decisions_folder_as_in_a_reserved_folder() {
     let root = node("fd-000001", "Demo");
     let decisions = node("fd-000002", "Decisions");

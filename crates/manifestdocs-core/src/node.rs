@@ -181,7 +181,7 @@ fn parse_node(
 }
 
 // When the YAML doesn't parse, the scanned `id` still lets references to the node resolve.
-fn scanned_id(keys: &[Key]) -> Option<NodeId> {
+pub(crate) fn scanned_id(keys: &[Key]) -> Option<NodeId> {
     NodeId::parse(scanned_text(keys, Field::Id)?)
 }
 
