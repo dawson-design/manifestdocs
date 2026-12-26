@@ -175,9 +175,9 @@ pub struct Version<'a> {
     pub snapshot: &'a Snapshot,
 }
 
-/// The files `entry` owns in `head`. The deeper nodes, nested trees and records folders at
-/// `baseline`, the version an issue was planned against, are left out too, so one that
-/// moved since isn't read as the node's own files deleted.
+/// The files `entry` owns in `head`. The deeper nodes, nested trees, records folders and
+/// briefs folders at `baseline`, the version an issue was planned against, are left out too,
+/// so one that moved since isn't read as the node's own files deleted.
 pub fn watched(entry: &Entry, head: Version, baseline: Option<Version>) -> Watched {
     let folder = entry.location.folder();
     let mut excluded = not_owned(head);
